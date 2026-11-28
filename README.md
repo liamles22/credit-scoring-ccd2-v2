@@ -293,7 +293,16 @@ conda env create -f environment.yml
 conda activate ml
 ```
 
-Re-run all notebooks and scripts (needs the raw CSV; retrains the models): `python -m scripts.run_notebooks`.
+Reproduce the notebooks and their standard checks with `python -m scripts.run_notebooks`.
+The command retrains the models and needs the raw CSV from `data/raw/` or a CSV supplied via
+`--raw`. Each run gets a new ignored directory under `runs/` with executed notebook copies,
+models, figures and tables. The raw CSV is referenced from its original location.
+
+The standalone as-of, paired maturity and target sensitivity checks also create new run
+directories. Their optional `--output` or `--output-dir` flags export copies to unused paths.
+Each `manifest.json` records status, commit, dirty working-tree flag, input SHA-256, target
+version, parameters and sample sizes. For existing processed Parquet without target metadata,
+the input target version is recorded as unknown.
 The original champion metrics were produced before LightGBM category fitting was restricted to model-fit rows.
 Run the pipeline to measure the effect on the reported OOT results.
 Run the [2017 deployment-date backtest](reports/validation_report.md#59-deployment-date-backtest) after notebook 02

@@ -18,6 +18,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RAW_PATH = PROJECT_ROOT / "data" / "raw" / "accepted_2007_to_2018Q4.csv"
 INTERIM_PATH = PROJECT_ROOT / "data" / "interim" / "loans_36m.parquet"
 
+TARGET_VERSION = "lending-club-12m-v2"
 TARGET = "target"  # 12-month default: the model target
 TARGET_UNKNOWN_REASON = "target_unknown_reason"
 TARGET_LIFETIME = "target_lifetime"  # default over the full term: kept for comparison only

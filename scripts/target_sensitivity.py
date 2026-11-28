@@ -5,17 +5,18 @@ from pathlib import Path
 
 import pandas as pd
 
-from scripts.as_of_backtest import run_fold
+from scripts.as_of_backtest import backtest_parameters, run_fold
 from src.data import (
-    INTERIM_PATH, LATE_POLICIES, PROJECT_ROOT, TARGET, TARGET_UNKNOWN_REASON,
+    INTERIM_PATH, LATE_POLICIES, TARGET, TARGET_UNKNOWN_REASON,
     add_target_12m, labelled_loans, load_interim, make_modelling_base,
 )
 from src.features_config import assert_no_leakage, model_features
+from src.run_artifacts import check_new_outputs, experiment_run, export_new, sample_counts
 from src.split import (
     CANDIDATE_WINDOWS, CHOSEN_WINDOW, OOT, as_of_masks, issued_between, select_scope, shift_to_end,
 )
 
-TABLES = PROJECT_ROOT / "reports" / "tables"
+OUTPUTS = ("target_label_coverage.csv", "target_late_sensitivity.csv")
 PAYMENT_COLS = ["loan_status", "installment", "total_rec_prncp", "total_rec_int"]
 
 
@@ -68,18 +69,29 @@ def sensitivity(base: pd.DataFrame, features: list) -> pd.DataFrame:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=INTERIM_PATH, help="Interim loans from notebook 01")
-    parser.add_argument("--output-dir", type=Path, default=TABLES)
+    parser.add_argument("--output-dir", type=Path, help="Optional export directory for new CSVs")
     args = parser.parse_args()
 
     features = model_features()
     assert_no_leakage(features)
-    base = load_cohort(args.input, features)
-    monthly = audit_by_month(base)
-    results = sensitivity(base, features)
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    monthly["unresolved_share"] = monthly["unresolved_share"].round(8)
-    monthly.to_csv(args.output_dir / "target_label_coverage.csv", index=False)
-    results.to_csv(args.output_dir / "target_late_sensitivity.csv", index=False)
+    if args.output_dir:
+        check_new_outputs(*(args.output_dir / filename for filename in OUTPUTS))
+    parameters = backtest_parameters(features) | {"late_policies": LATE_POLICIES}
+    with experiment_run("target-sensitivity", inputs={"interim": args.input},
+                        parameters=parameters) as (run, manifest):
+        base = load_cohort(args.input, features)
+        monthly = audit_by_month(base)
+        results = sensitivity(base, features)
+        manifest["sample_sizes"] = {
+            "loans": len(base), "labelled_loans": int(base[TARGET].notna().sum()),
+            "by_fold": sample_counts(results, "as_of_date", "late_policy"),
+        }
+        monthly["unresolved_share"] = monthly["unresolved_share"].round(8)
+        for filename, table in zip(OUTPUTS, (monthly, results), strict=True):
+            output = run / filename
+            table.to_csv(output, index=False)
+            if args.output_dir:
+                export_new(output, args.output_dir / filename)
 
 
 if __name__ == "__main__":

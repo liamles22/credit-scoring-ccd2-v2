@@ -8,13 +8,26 @@ import pandas as pd
 from sklearn.metrics import brier_score_loss
 
 from src.calibration import InterceptShift
-from src.data import PROJECT_ROOT, TARGET
+from src.data import TARGET
 from src.features_config import CATEGORICAL, assert_no_leakage, model_features
 from src.lightgbm_features import fit_category_levels, lightgbm_frame
 from src.metrics import gini
+from src.run_artifacts import check_new_outputs, experiment_run, export_new, sample_counts
 from src.split import OOT, PROCESSED_PATH, SEED, as_of_masks
 
-OUT = PROJECT_ROOT / "reports" / "tables" / "as_of_backtest_2017.csv"
+OUTPUT_NAME = "as_of_backtest_2017.csv"
+MODEL_PARAMS = {
+    "n_estimators": 1500, "learning_rate": 0.05, "num_leaves": 31, "min_child_samples": 100,
+    "metric": "auc", "random_state": SEED, "n_jobs": 8, "verbosity": -1,
+}
+EARLY_STOPPING_ROUNDS = 100
+
+
+def backtest_parameters(features: list) -> dict:
+    return {
+        "features": features, "lightgbm": MODEL_PARAMS, "early_stopping_rounds": EARLY_STOPPING_ROUNDS,
+        "calibration": "intercept_shift", "calibration_months": 3, "early_stop_months": 3, "oot": OOT,
+    }
 
 
 def binary_target(part: pd.DataFrame, name: str, as_of: pd.Timestamp) -> pd.Series:
@@ -34,14 +47,11 @@ def fit_model(data: pd.DataFrame, masks: dict, as_of: pd.Timestamp, features: li
     y_cal = binary_target(cal, "calibration", as_of)
 
     levels = fit_category_levels(fit, [column for column in CATEGORICAL if column in features])
-    model = lgb.LGBMClassifier(
-        n_estimators=1500, learning_rate=0.05, num_leaves=31, min_child_samples=100,
-        metric="auc", random_state=SEED, n_jobs=8, verbosity=-1,
-    )
+    model = lgb.LGBMClassifier(**MODEL_PARAMS)
     model.fit(
         lightgbm_frame(fit, features, levels), y_fit,
         eval_X=(lightgbm_frame(stop, features, levels),), eval_y=(y_stop,),
-        callbacks=[lgb.early_stopping(100, verbose=False)],
+        callbacks=[lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)],
     )
     raw_cal = model.predict_proba(lightgbm_frame(cal, features, levels))[:, 1]
     calibrator = InterceptShift().fit(raw_cal, y_cal)
@@ -87,20 +97,28 @@ def run_fold(data: pd.DataFrame, as_of: pd.Timestamp, features: list) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=PROCESSED_PATH, help="Processed loans from notebook 02")
-    parser.add_argument("--output", type=Path, default=OUT, help="Destination CSV")
+    parser.add_argument("--output", type=Path, help="Optional export to a new CSV")
     args = parser.parse_args()
 
     features = model_features()
     assert_no_leakage(features)
-    samples = pd.read_parquet(args.input, columns=["issue_d", TARGET, "sub_grade", *features])
-    rows = []
-    for as_of in pd.date_range(*OOT, freq="QS"):
-        print(f"Backtesting {as_of.date()}", flush=True)
-        rows.append(run_fold(samples, as_of, features))
-    summary = pd.DataFrame(rows).round(6)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    summary.to_csv(args.output, index=False)
-    print(summary.to_string(index=False))
+    if args.output:
+        check_new_outputs(args.output)
+    with experiment_run("as-of-backtest", inputs={"samples": args.input},
+                        parameters=backtest_parameters(features)) as (run, manifest):
+        samples = pd.read_parquet(args.input, columns=["issue_d", TARGET, "sub_grade", *features])
+        manifest["input_target_version"] = samples.attrs.get("target_version")
+        rows = []
+        for as_of in pd.date_range(*OOT, freq="QS"):
+            print(f"Backtesting {as_of.date()}", flush=True)
+            rows.append(run_fold(samples, as_of, features))
+        summary = pd.DataFrame(rows).round(6)
+        manifest["sample_sizes"] = sample_counts(summary, "as_of_date")
+        output = run / OUTPUT_NAME
+        summary.to_csv(output, index=False)
+        if args.output:
+            export_new(output, args.output)
+        print(summary.to_string(index=False))
 
 
 if __name__ == "__main__":

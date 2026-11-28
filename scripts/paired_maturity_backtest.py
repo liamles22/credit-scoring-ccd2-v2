@@ -6,13 +6,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from scripts.as_of_backtest import binary_target, fit_model, predict_model
+from scripts.as_of_backtest import backtest_parameters, binary_target, fit_model, predict_model
 from src.data import TARGET
 from src.features_config import assert_no_leakage, model_features
 from src.metrics import gini
+from src.run_artifacts import check_new_outputs, experiment_run, export_new, sample_counts
 from src.split import OOT, PROCESSED_PATH, SEED, TRAIN_END, as_of_masks, development_masks
 
-OUT = PROCESSED_PATH.with_name("paired_maturity_backtest_2017.csv")
+OUTPUT_NAME = "paired_maturity_backtest_2017.csv"
 N_BOOT = 1000
 
 
@@ -58,6 +59,10 @@ def run(data: pd.DataFrame, features: list) -> pd.DataFrame:
             "evaluation_defaults": int(y.sum()),
             "as_of_fit_loans": int(masks["fit"].sum()),
             "retrospective_fit_loans": int(retrospective_masks["fit"].sum()),
+            "as_of_early_stop_loans": int(masks["early_stop"].sum()),
+            "retrospective_early_stop_loans": int(retrospective_masks["early_stop"].sum()),
+            "as_of_calibration_loans": int(masks["calibration"].sum()),
+            "retrospective_calibration_loans": int(retrospective_masks["calibration"].sum()),
             "as_of_last_development_month": data.loc[masks["calibration"], "issue_d"].max().strftime("%Y-%m"),
             "retrospective_last_development_month": TRAIN_END,
             "as_of_gini": as_of_gini,
@@ -81,16 +86,24 @@ def run(data: pd.DataFrame, features: list) -> pd.DataFrame:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=PROCESSED_PATH, help="Labelled loans from notebook 02")
-    parser.add_argument("--output", type=Path, default=OUT, help="Destination CSV")
+    parser.add_argument("--output", type=Path, help="Optional export to a new CSV")
     args = parser.parse_args()
 
     features = model_features()
     assert_no_leakage(features)
-    data = pd.read_parquet(args.input, columns=["issue_d", TARGET, "sub_grade", *features])
-    results = run(data, features)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    results.to_csv(args.output, index=False)
-    print(results.to_string(index=False))
+    if args.output:
+        check_new_outputs(args.output)
+    parameters = backtest_parameters(features) | {"bootstrap_draws": N_BOOT, "retrospective_end": TRAIN_END}
+    with experiment_run("paired-maturity", inputs={"samples": args.input}, parameters=parameters) as (run_dir, manifest):
+        data = pd.read_parquet(args.input, columns=["issue_d", TARGET, "sub_grade", *features])
+        manifest["input_target_version"] = data.attrs.get("target_version")
+        results = run(data, features)
+        manifest["sample_sizes"] = sample_counts(results, "as_of_date")
+        output = run_dir / OUTPUT_NAME
+        results.to_csv(output, index=False)
+        if args.output:
+            export_new(output, args.output)
+        print(results.to_string(index=False))
 
 
 if __name__ == "__main__":

@@ -353,8 +353,8 @@ observed default flag. Each draw uses the same sampled loans for the two models 
 The intervals describe evaluation-sample uncertainty conditional on the fitted scores, and
 the 2017 cohorts were studied previously.
 
-Run `python -m scripts.paired_maturity_backtest` after notebook 02. The default copy is written
-under `data/processed/`. The [published results](tables/paired_maturity_backtest_2017.csv)
+Run `python -m scripts.paired_maturity_backtest` after notebook 02. New results and their
+manifest are written to a dedicated directory under `runs/`. The [published results](tables/paired_maturity_backtest_2017.csv)
 include both model scores, the benchmark and confidence intervals for all three comparisons.
 
 | 2017 quarter | Loans | As-of Gini | Retrospective Gini | Sub-grade Gini | As-of minus retrospective (95% CI) | As-of minus sub-grade (95% CI) |

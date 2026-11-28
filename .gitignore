@@ -5,6 +5,7 @@ data/**
 models/*
 !models/.gitkeep
 /demo_output/
+/runs/
 
 # Python
 __pycache__/
