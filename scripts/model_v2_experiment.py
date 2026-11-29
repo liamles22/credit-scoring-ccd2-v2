@@ -19,6 +19,7 @@ from src.binning import ScorecardBinning
 from src.data import PROJECT_ROOT, TARGET
 from src.features import AFFORDABILITY, AFFORDABILITY_DIRECTIONS, add_affordability
 from src.features_config import CATEGORICAL, NEW_IN_2016, assert_no_leakage, model_features
+from src.lightgbm_features import fit_category_levels, lightgbm_frame
 from src.metrics import gini
 from src.split import PROCESSED_PATH, issued_between
 
@@ -47,14 +48,13 @@ def paired_ci(y, base, new):
 
 
 class Lightgbm:
-    def __init__(self, data, categories, directions):
-        self.data, self.categories, self.directions = data, categories, directions
+    def __init__(self, data, directions):
+        self.data = data
+        self.directions = directions
+        self.levels = fit_category_levels(data["fit"], CATEGORICAL)
 
     def frame(self, part, features):
-        X = self.data[part][features].copy()
-        for c in CATEGORICAL:
-            X[c] = pd.Categorical(X[c].astype("string"), categories=self.categories[c])
-        return X
+        return lightgbm_frame(self.data[part], features, self.levels)
 
     def fit(self, features, params, seed):
         m = lgb.LGBMClassifier(n_estimators=5000, learning_rate=0.05, subsample_freq=1, random_state=seed,
@@ -82,11 +82,11 @@ class Lightgbm:
         return study.best_params
 
 
-def run_lightgbm(data, categories, meta):
+def run_lightgbm(data, meta):
     base = model_features()
     extended = base + AFFORDABILITY
     assert_no_leakage(extended)
-    g = Lightgbm(data, categories, {**meta["directions"], **AFFORDABILITY_DIRECTIONS})
+    g = Lightgbm(data, {**meta["directions"], **AFFORDABILITY_DIRECTIONS})
     params_a2 = g.tune(base)
     print("A2 tuned", params_a2, flush=True)
     params_a3 = g.tune(extended)
@@ -206,13 +206,12 @@ def main():
             "selection": train[issued_between(train, SELECTION)], "test": samples[samples["sample"] == "test"]}
     assert sum(len(data[k]) for k in ["fit", "tuning", "selection"]) == len(train)
     print({k: (len(v), round(v[TARGET].mean(), 4)) for k, v in data.items()}, flush=True)
-    categories = {c: sorted(samples[c].dropna().astype(str).unique()) for c in CATEGORICAL}
     with open(PROJECT_ROOT / "models" / "boosting_meta.pkl", "rb") as fh:
         meta = pickle.load(fh)
 
     scorecard = run_scorecard(data)
     print(scorecard.to_string(), flush=True)
-    decisions, winner = run_lightgbm(data, categories, meta)
+    decisions, winner = run_lightgbm(data, meta)
     decisions.round(5).to_csv(TABLES / "v2_decision.csv", index=False)
     print(decisions.round(4).to_string(), flush=True)
     print("LightGBM winner:", winner, flush=True)

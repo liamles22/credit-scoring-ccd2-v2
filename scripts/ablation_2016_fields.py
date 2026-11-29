@@ -12,6 +12,7 @@ from sklearn.model_selection import train_test_split
 
 from src.data import PROJECT_ROOT, TARGET
 from src.features_config import CATEGORICAL, NEW_IN_2016, assert_no_leakage, model_features
+from src.lightgbm_features import fit_category_levels, lightgbm_frame
 from src.metrics import gini
 from src.split import PROCESSED_PATH, SEED
 
@@ -32,9 +33,9 @@ def main():
     oot = samples[samples["sample"] == "oot"]
     fit_idx, es_idx = train_test_split(train.index, test_size=0.1, stratify=train[TARGET], random_state=SEED)
     fit, es = train.loc[fit_idx], train.loc[es_idx]
+    levels = fit_category_levels(fit, CATEGORICAL)
     with open(PROJECT_ROOT / "models" / "boosting_meta.pkl", "rb") as fh:
         meta = pickle.load(fh)
-    cats = {c: sorted(samples[c].dropna().astype(str).unique()) for c in CATEGORICAL}
     recent = (test["issue_d"] >= "2016-01-01").to_numpy()
     y_test, y_oot = test[TARGET].to_numpy(), oot[TARGET].to_numpy()
 
@@ -43,10 +44,7 @@ def main():
         assert_no_leakage(features)
 
         def frame(df):
-            X = df[features].copy()
-            for c in CATEGORICAL:
-                X[c] = pd.Categorical(X[c].astype("string"), categories=cats[c])
-            return X
+            return lightgbm_frame(df, features, levels)
 
         for seed in SEEDS:
             m = lgb.LGBMClassifier(n_estimators=5000, learning_rate=0.05, subsample_freq=1, random_state=seed,

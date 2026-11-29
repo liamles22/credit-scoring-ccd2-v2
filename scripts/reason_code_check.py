@@ -14,7 +14,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 
 from src.data import PROJECT_ROOT, TARGET
-from src.features_config import CATEGORICAL
+from src.lightgbm_features import fit_category_levels, lightgbm_frame, saved_category_levels
 from src.reason_codes import LENDER_SIDE_REASONS, top_reasons
 from src.split import PROCESSED_PATH, SEED
 
@@ -29,27 +29,21 @@ def main():
     with open(PROJECT_ROOT / "models" / "boosting_meta.pkl", "rb") as fh:
         meta = pickle.load(fh)
     features = meta["features"]
-    cats = {c: sorted(samples[c].dropna().astype(str).unique()) for c in CATEGORICAL}
-
-    def frame(df):
-        X = df[features].copy()
-        for c in CATEGORICAL:
-            X[c] = pd.Categorical(X[c].astype("string"), categories=cats[c])
-        return X
-
+    categorical = meta["categorical"]
     booster = lgb.Booster(model_file=str(MODEL))
+    champion_levels = saved_category_levels(booster, categorical)
     test = samples[samples["sample"] == "test"]
     oot = samples[samples["sample"] == "oot"]
-    cutoff = np.quantile(booster.predict(frame(test)), 0.8)
-    pd_oot = booster.predict(frame(oot))
+    cutoff = np.quantile(booster.predict(lightgbm_frame(test, features, champion_levels)), 0.8)
+    pd_oot = booster.predict(lightgbm_frame(oot, features, champion_levels))
     declined = oot[pd_oot > cutoff].sample(N_SAMPLE, random_state=42)
-    X = frame(declined)
+    X = lightgbm_frame(declined, features, champion_levels)
 
-    def contributions(model):
-        c = model.predict(X, pred_contrib=True)
-        return pd.DataFrame(c[:, :-1], columns=features, index=X.index), c
+    def contributions(model, frame):
+        c = model.predict(frame, pred_contrib=True)
+        return pd.DataFrame(c[:, :-1], columns=features, index=frame.index), c
 
-    frame_c, raw = contributions(booster)
+    frame_c, raw = contributions(booster, X)
     additivity = np.abs(raw.sum(axis=1) - booster.predict(X, raw_score=True)).max()
     reasons = top_reasons(frame_c)
     counts = pd.Series([len(r) for r in reasons])
@@ -57,15 +51,19 @@ def main():
     train = samples[samples["sample"] == "train"]
     fit_idx, es_idx = train_test_split(train.index, test_size=0.1, stratify=train[TARGET], random_state=SEED)
     fit, es = train.loc[fit_idx], train.loc[es_idx]
+    refit_levels = fit_category_levels(fit, categorical)
+    fit_frame = lightgbm_frame(fit, features, refit_levels)
+    es_frame = lightgbm_frame(es, features, refit_levels)
+    refit_declined = lightgbm_frame(declined, features, refit_levels)
     first, overlap = [], []
     for seed in REFIT_SEEDS:
         m = lgb.LGBMClassifier(n_estimators=5000, learning_rate=0.05, subsample_freq=1, random_state=seed,
                                verbose=-1, n_jobs=12,
                                monotone_constraints=[meta["directions"].get(f, 0) for f in features],
                                **meta["lgb_params"])
-        m.fit(frame(fit), fit[TARGET].to_numpy(), eval_X=(frame(es),), eval_y=(es[TARGET].to_numpy(),),
+        m.fit(fit_frame, fit[TARGET].to_numpy(), eval_X=(es_frame,), eval_y=(es[TARGET].to_numpy(),),
               eval_metric="auc", callbacks=[lgb.early_stopping(100, verbose=False)])
-        other = top_reasons(contributions(m.booster_)[0])
+        other = top_reasons(contributions(m.booster_, refit_declined)[0])
         first.append(np.mean([a[:1] == b[:1] for a, b in zip(reasons, other)]))
         overlap.append(np.mean([len(set(a) & set(b)) / max(len(set(a) | set(b)), 1) for a, b in zip(reasons, other)]))
 

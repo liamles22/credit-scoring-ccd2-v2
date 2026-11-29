@@ -10,6 +10,7 @@ import pandas as pd
 
 from src.data import PROJECT_ROOT, TARGET
 from src.features_config import CATEGORICAL, assert_no_leakage, model_features
+from src.lightgbm_features import fit_category_levels, lightgbm_frame
 from src.metrics import gini
 from src.split import PROCESSED_PATH, issued_between
 
@@ -26,27 +27,24 @@ def main():
     assert_no_leakage(features)
     with open(PROJECT_ROOT / "models" / "boosting_meta.pkl", "rb") as fh:
         meta = pickle.load(fh)
-    cats = {c: sorted(d[c].dropna().astype(str).unique()) for c in CATEGORICAL}
-
-    def frame(df):
-        X = df[features].copy()
-        for c in CATEGORICAL:
-            X[c] = pd.Categorical(X[c].astype("string"), categories=cats[c])
-        return X
 
     stop, slice_ = d[issued_between(d, STOP)], d[issued_between(d, SLICE)]
     y = slice_[TARGET].to_numpy()
     rows = []
     for name, window in WINDOWS.items():
         fit = d[issued_between(d, window)]
+        levels = fit_category_levels(fit, CATEGORICAL)
         for seed in SEEDS:
             m = lgb.LGBMClassifier(n_estimators=5000, learning_rate=0.05, subsample_freq=1, random_state=seed,
                                    verbose=-1, n_jobs=12,
                                    monotone_constraints=[meta["directions"].get(f, 0) for f in features],
                                    **meta["lgb_params"])
-            m.fit(frame(fit), fit[TARGET].to_numpy(), eval_X=(frame(stop),), eval_y=(stop[TARGET].to_numpy(),),
-                  eval_metric="auc", callbacks=[lgb.early_stopping(100, verbose=False)])
-            p = m.predict_proba(frame(slice_))[:, 1]
+            m.fit(
+                lightgbm_frame(fit, features, levels), fit[TARGET].to_numpy(),
+                eval_X=(lightgbm_frame(stop, features, levels),), eval_y=(stop[TARGET].to_numpy(),),
+                eval_metric="auc", callbacks=[lgb.early_stopping(100, verbose=False)],
+            )
+            p = m.predict_proba(lightgbm_frame(slice_, features, levels))[:, 1]
             rows.append({"window": name, "seed": seed, "fit_loans": len(fit), "gini": gini(y, p),
                          "obs_pred": y.mean() / p.mean(), "gap": abs(y.mean() / p.mean() - 1)})
     runs = pd.DataFrame(rows)

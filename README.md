@@ -304,6 +304,8 @@ Each `manifest.json` records status, commit, dirty working-tree flag, input SHA-
 version, parameters and sample sizes. For existing processed Parquet without target metadata,
 the input target version is recorded as unknown.
 The original champion metrics were produced before LightGBM category fitting was restricted to model-fit rows.
+Current LightGBM experiments fit category levels on each fit cohort. Reason-code scoring for a
+saved model uses the levels stored in its booster. Published experiment tables retain the historical runs.
 Run the pipeline to measure the effect on the reported OOT results.
 Run the [2017 deployment-date backtest](reports/validation_report.md#59-deployment-date-backtest) after notebook 02
 with `python -m scripts.as_of_backtest`.

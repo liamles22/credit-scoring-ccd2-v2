@@ -18,6 +18,7 @@ from scripts.lifetime_temporal_check import EVAL, FIT, STOP
 from src.business import approved_mask, paired_difference
 from src.data import PROJECT_ROOT, TARGET, TARGET_LIFETIME, load_interim
 from src.features_config import CATEGORICAL, assert_no_leakage, model_features
+from src.lightgbm_features import fit_category_levels, lightgbm_frame
 from src.split import PROCESSED_PATH, issued_between
 
 TABLES = PROJECT_ROOT / "reports" / "tables"
@@ -30,15 +31,9 @@ def main():
     assert_no_leakage(features)
     with open(PROJECT_ROOT / "models" / "boosting_meta.pkl", "rb") as fh:
         meta = pickle.load(fh)
-    cats = {c: sorted(d[c].dropna().astype(str).unique()) for c in CATEGORICAL}
-
-    def frame(df):
-        X = df[features].copy()
-        for c in CATEGORICAL:
-            X[c] = pd.Categorical(X[c].astype("string"), categories=cats[c])
-        return X
 
     fit, stop = d[issued_between(d, FIT)], d[issued_between(d, STOP)]
+    levels = fit_category_levels(fit, CATEGORICAL)
     ev = d[issued_between(d, EVAL) & d[TARGET_LIFETIME].notna()].copy()
     money = load_interim(columns=["id", "total_pymnt", "funded_amnt"])
     ev = ev.drop(columns="funded_amnt").merge(money, on="id", how="left", validate="one_to_one")
@@ -47,9 +42,12 @@ def main():
     m = lgb.LGBMClassifier(n_estimators=5000, learning_rate=0.05, subsample_freq=1, random_state=42, verbose=-1,
                            n_jobs=12, monotone_constraints=[meta["directions"].get(f, 0) for f in features],
                            **meta["lgb_params"])
-    m.fit(frame(fit), fit[TARGET].to_numpy(), eval_X=(frame(stop),), eval_y=(stop[TARGET].to_numpy(),),
-          eval_metric="auc", callbacks=[lgb.early_stopping(100, verbose=False)])
-    pd_model = m.predict_proba(frame(ev))[:, 1]
+    m.fit(
+        lightgbm_frame(fit, features, levels), fit[TARGET].to_numpy(),
+        eval_X=(lightgbm_frame(stop, features, levels),), eval_y=(stop[TARGET].to_numpy(),),
+        eval_metric="auc", callbacks=[lgb.early_stopping(100, verbose=False)],
+    )
+    pd_model = m.predict_proba(lightgbm_frame(ev, features, levels))[:, 1]
     grade = ev["sub_grade"].astype(str).rank(method="dense").to_numpy()
     profit = (ev["total_pymnt"] - ev["funded_amnt"]).to_numpy()
     lent = ev["funded_amnt"].to_numpy()

@@ -15,6 +15,7 @@ import pandas as pd
 
 from src.data import PROJECT_ROOT, TARGET, TARGET_LIFETIME
 from src.features_config import CATEGORICAL, assert_no_leakage, model_features
+from src.lightgbm_features import fit_category_levels, lightgbm_frame
 from src.metrics import gini
 from src.split import PROCESSED_PATH, issued_between
 
@@ -30,15 +31,9 @@ def main():
     assert_no_leakage(features)
     with open(PROJECT_ROOT / "models" / "boosting_meta.pkl", "rb") as fh:
         meta = pickle.load(fh)
-    cats = {c: sorted(d[c].dropna().astype(str).unique()) for c in CATEGORICAL}
-
-    def frame(df):
-        X = df[features].copy()
-        for c in CATEGORICAL:
-            X[c] = pd.Categorical(X[c].astype("string"), categories=cats[c])
-        return X
 
     fit, stop = d[issued_between(d, FIT)], d[issued_between(d, STOP)]
+    levels = fit_category_levels(fit, CATEGORICAL)
     ev = d[issued_between(d, EVAL) & d[TARGET_LIFETIME].notna()]
     assert fit["issue_d"].max() < stop["issue_d"].min() <= stop["issue_d"].max() < ev["issue_d"].min()
     y12, life = ev[TARGET].to_numpy(), ev[TARGET_LIFETIME].to_numpy()
@@ -50,9 +45,12 @@ def main():
                                verbose=-1, n_jobs=12,
                                monotone_constraints=[meta["directions"].get(f, 0) for f in features],
                                **meta["lgb_params"])
-        m.fit(frame(fit), fit[TARGET].to_numpy(), eval_X=(frame(stop),), eval_y=(stop[TARGET].to_numpy(),),
-              eval_metric="auc", callbacks=[lgb.early_stopping(100, verbose=False)])
-        preds[seed] = m.predict_proba(frame(ev))[:, 1]
+        m.fit(
+            lightgbm_frame(fit, features, levels), fit[TARGET].to_numpy(),
+            eval_X=(lightgbm_frame(stop, features, levels),), eval_y=(stop[TARGET].to_numpy(),),
+            eval_metric="auc", callbacks=[lgb.early_stopping(100, verbose=False)],
+        )
+        preds[seed] = m.predict_proba(lightgbm_frame(ev, features, levels))[:, 1]
 
     rng = np.random.default_rng(42)
     boot = [rng.integers(0, len(life), len(life)) for _ in range(N_BOOT)]

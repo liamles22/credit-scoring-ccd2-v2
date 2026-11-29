@@ -16,6 +16,7 @@ from sklearn.model_selection import train_test_split
 
 from src.data import PROJECT_ROOT, TARGET
 from src.features_config import CATEGORICAL, assert_no_leakage, model_features
+from src.lightgbm_features import fit_category_levels, lightgbm_frame
 from src.metrics import gini
 from src.split import PROCESSED_PATH, SEED
 
@@ -30,20 +31,19 @@ N_BOOT = 500
 SEEDS = [42, 1, 2, 3]  # refits measure training noise, which the bootstrap does not
 
 
-def fit_predict(train_fit, train_es, test, features, categories, params, directions, seed=SEED) -> np.ndarray:
-    def frame(df):
-        X = df[features].copy()
-        for c in [c for c in CATEGORICAL if c in features]:
-            X[c] = pd.Categorical(X[c].astype("string"), categories=categories[c])
-        return X
+def fit_predict(train_fit, train_es, test, features, params, directions, seed=SEED) -> np.ndarray:
+    levels = fit_category_levels(train_fit, [column for column in CATEGORICAL if column in features])
 
     m = lgb.LGBMClassifier(n_estimators=5000, learning_rate=0.05, subsample_freq=1, random_state=seed,
                            verbose=-1, n_jobs=12, monotone_constraints=[directions.get(f, 0) for f in features],
                            **params)
-    m.fit(frame(train_fit), train_fit[TARGET].to_numpy(), eval_X=(frame(train_es),),
-          eval_y=(train_es[TARGET].to_numpy(),), eval_metric="auc",
-          callbacks=[lgb.early_stopping(100, verbose=False)])
-    return m.predict_proba(frame(test))[:, 1]
+    m.fit(
+        lightgbm_frame(train_fit, features, levels), train_fit[TARGET].to_numpy(),
+        eval_X=(lightgbm_frame(train_es, features, levels),),
+        eval_y=(train_es[TARGET].to_numpy(),), eval_metric="auc",
+        callbacks=[lgb.early_stopping(100, verbose=False)],
+    )
+    return m.predict_proba(lightgbm_frame(test, features, levels))[:, 1]
 
 
 def main():
@@ -56,14 +56,13 @@ def main():
 
     with open(PROJECT_ROOT / "models" / "boosting_meta.pkl", "rb") as fh:
         meta = pickle.load(fh)
-    categories = {c: sorted(samples[c].dropna().astype(str).unique()) for c in CATEGORICAL}
     y = test[TARGET].to_numpy()
 
     pd_ = {}
     for name, dropped in VARIANTS.items():
         features = [f for f in model_features() if f not in dropped]
         assert_no_leakage(features)
-        pd_[name] = fit_predict(train_fit, train_es, test, features, categories, meta["lgb_params"],
+        pd_[name] = fit_predict(train_fit, train_es, test, features, meta["lgb_params"],
                                 meta["directions"])
         print(f"{name}: test Gini {gini(y, pd_[name]):.4f}", flush=True)
 
@@ -83,7 +82,7 @@ def main():
     for seed in SEEDS:
         for name in ["baseline", "no lender fields"]:
             features = [f for f in model_features() if f not in VARIANTS[name]]
-            p = fit_predict(train_fit, train_es, test, features, categories, meta["lgb_params"],
+            p = fit_predict(train_fit, train_es, test, features, meta["lgb_params"],
                             meta["directions"], seed)
             rows.append({"seed": seed, "variant": name, "gini_test": gini(y, p)})
     seeds = pd.DataFrame(rows).pivot(index="seed", columns="variant", values="gini_test")

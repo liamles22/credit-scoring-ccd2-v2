@@ -13,6 +13,7 @@ from sklearn.model_selection import train_test_split
 
 from src.data import GOOD_STATUSES, PROJECT_ROOT, TARGET, load_interim
 from src.features_config import CATEGORICAL, assert_no_leakage, model_features
+from src.lightgbm_features import fit_category_levels, lightgbm_frame
 from src.metrics import gini
 from src.scoring import Models
 from src.split import PROCESSED_PATH, SEED
@@ -38,13 +39,6 @@ def main():
     assert_no_leakage(features)
     with open(PROJECT_ROOT / "models" / "boosting_meta.pkl", "rb") as fh:
         meta = pickle.load(fh)
-    cats = {c: sorted(d[c].dropna().astype(str).unique()) for c in CATEGORICAL}
-
-    def frame(df):
-        X = df[features].copy()
-        for c in CATEGORICAL:
-            X[c] = pd.Categorical(X[c].astype("string"), categories=cats[c])
-        return X
 
     train, test = d[d["sample"] == "train"], d[d["sample"] == "test"]
     fit_idx, es_idx = train_test_split(train.index, test_size=0.1, stratify=train[TARGET], random_state=SEED)
@@ -65,14 +59,18 @@ def main():
     samples["P1"] = tuple(s[~s["early_repaid"]] for s in samples["P0"])
     rows = []
     for name, (fit, es) in samples.items():
+        levels = fit_category_levels(fit, CATEGORICAL)
         for seed in SEEDS:
             m = lgb.LGBMClassifier(n_estimators=5000, learning_rate=0.05, subsample_freq=1, random_state=seed,
                                    verbose=-1, n_jobs=12,
                                    monotone_constraints=[meta["directions"].get(f, 0) for f in features],
                                    **meta["lgb_params"])
-            m.fit(frame(fit), fit[TARGET].to_numpy(), eval_X=(frame(es),), eval_y=(es[TARGET].to_numpy(),),
-                  eval_metric="auc", callbacks=[lgb.early_stopping(100, verbose=False)])
-            p = m.predict_proba(frame(test))[:, 1]
+            m.fit(
+                lightgbm_frame(fit, features, levels), fit[TARGET].to_numpy(),
+                eval_X=(lightgbm_frame(es, features, levels),), eval_y=(es[TARGET].to_numpy(),),
+                eval_metric="auc", callbacks=[lgb.early_stopping(100, verbose=False)],
+            )
+            p = m.predict_proba(lightgbm_frame(test, features, levels))[:, 1]
             rows.append({"variant": name, "seed": seed, "gini_without_early": gini(y[~early], p[~early]),
                          "gini_full_test": gini(y, p), "obs_pred_without_early": y[~early].mean() / p[~early].mean()})
     runs = pd.DataFrame(rows)
