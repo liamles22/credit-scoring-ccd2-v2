@@ -135,12 +135,15 @@ model quality. The ablation in section 5.8 traces it to a period signal (F4).
 
 ### 5.3 Stability and robustness
 
-- **Score PSI train to OOT:** at most 0.027. Non-2016 features: at most 0.054.
-- **2016 fields:** PSI near 5.9 against all of train, by construction; at most 0.016 against 2016
-  train loans.
-- **Champion inputs:** PSI train to OOT for all 78 features, with missing as its own bin, is at most
-  0.055
-  (`tables/champion_feature_psi.csv`). The 2016 fields use 2016 train loans as reference.
+- **Score PSI train to OOT:** at most 0.027 in the original validation.
+- **2016 fields:** PSI near 5.9 against all of train in the original validation. The current input
+  monitoring uses train loans issued from 2016 as the reference for those fields.
+- **Champion inputs:** the updated PSI table uses the current label policy and covers all 78 inputs
+  on 656,188 train and 291,828 OOT loans. When train deciles collapse for sparse zero-heavy
+  features, zero, nonzero and missing values occupy separate bins. Seven previously zero values
+  are now positive. For example, PSI for `collections_12_mths_ex_med` is 0.00098. The maximum
+  is 0.05616 for `bc_util`, with all features below the 0.10 monitoring threshold.
+  [Input monitoring table](tables/champion_feature_psi.csv)
 - **Debt settlements:** removing them changes OOT Gini by at most 0.003.
 
 ### 5.4 Interpretability
