@@ -33,3 +33,49 @@ def test_paired_difference_sign():
     d = paired_difference(y, profit, np.ones(200, bool), y == 0, n_boot=50)
     assert d["dr_diff"] == pytest.approx(-0.5)
     assert d["profit_diff"] > 0
+
+
+@pytest.mark.parametrize("rate", [-0.25, 1.01, np.nan, np.inf, -np.inf])
+def test_rejects_invalid_approval_rates(rate):
+    with pytest.raises(ValueError, match="approval_rate must be between 0 and 1"):
+        approved_mask([0.1, 0.2, 0.3, 0.4], rate)
+
+
+@pytest.mark.parametrize("rate", [0.0, 0.1])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_no_approvals_leave_default_rate_undefined(rate):
+    result = strategy_row([0, 1], [100, 100], [10, 10], [0.1, 0.2], rate)
+
+    assert result["approval_rate"] == 0
+    assert np.isnan(result["default_rate"])
+    assert result["defaults_avoided_share"] == 1
+    assert result["good_loans_rejected_share"] == 1
+    assert result["profit"] == 0
+    assert result["profit_pct_of_lending"] == 0
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_empty_cohort_has_zero_profit_and_undefined_rates():
+    result = strategy_row([], [], [], [], 0.5)
+
+    assert result["profit"] == 0
+    assert all(np.isnan(value) for key, value in result.items() if key != "profit")
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_paired_difference_with_no_approvals_keeps_profit_comparison():
+    y = np.array([0, 1])
+    profit = np.array([2., 4.])
+    result = paired_difference(y, profit, np.ones(2, dtype=bool), np.zeros(2, dtype=bool), n_boot=20)
+
+    assert result[["dr_diff", "dr_low", "dr_high"]].isna().all()
+    assert result["profit_diff"] == -6
+    assert result["profit_high"] < 0
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_paired_default_rate_interval_uses_draws_with_both_arms_observed():
+    y = np.array([0, 1])
+    result = paired_difference(y, [2., 4.], y == 0, y == 1, n_boot=20)
+
+    assert result[["dr_diff", "dr_low", "dr_high"]].tolist() == [1, 1, 1]
