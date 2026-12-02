@@ -62,7 +62,10 @@ def reproduce(source: Path, workspace: Path, raw: Path, manifest: dict) -> None:
 
     for name in CHECK_SCRIPTS:
         print(name, flush=True)
-        subprocess.run([sys.executable, "-m", f"scripts.{name}"], cwd=workspace, check=True)
+        command = [sys.executable, "-m", f"scripts.{name}"]
+        if name in {"model_v2_experiment", "reason_code_check"}:
+            command.extend(["--output-dir", str(workspace / "reports/tables")])
+        subprocess.run(command, cwd=workspace, check=True)
 
 
 def main():

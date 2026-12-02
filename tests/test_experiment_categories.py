@@ -1,13 +1,17 @@
+from functools import partial
+import json
 import pickle
 
 import lightgbm as lgb
 import pandas as pd
+import pytest
 
 from scripts import reason_code_check
 from scripts.model_v2_experiment import Lightgbm
 from src.data import TARGET
 from src.features_config import CATEGORICAL
 from src.lightgbm_features import fit_category_levels, lightgbm_frame
+from src.run_artifacts import experiment_run
 
 
 def test_model_v2_excludes_categories_seen_only_outside_fit():
@@ -41,7 +45,7 @@ def test_reason_codes_use_separate_saved_and_refit_levels(tmp_path, monkeypatch)
     pd.concat([train, test, oot], ignore_index=True).to_parquet(samples, index=False)
     models = tmp_path / "models"
     models.mkdir()
-    model_path = models / "lightgbm.txt"
+    model_path = models / "lightgbm_monotone.txt"
     model.booster_.save_model(str(model_path))
     with (models / "boosting_meta.pkl").open("wb") as file:
         pickle.dump({"features": features, "categorical": categorical, "directions": {},
@@ -54,18 +58,29 @@ def test_reason_codes_use_separate_saved_and_refit_levels(tmp_path, monkeypatch)
         calls.append((levels["purpose"], encoded.loc[frame["purpose"].eq("saved-only"), "purpose"].notna().tolist()))
         return encoded
 
-    monkeypatch.setattr(reason_code_check, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(reason_code_check, "PROCESSED_PATH", samples)
-    monkeypatch.setattr(reason_code_check, "MODEL", model_path)
-    monkeypatch.setattr(reason_code_check, "TABLES", tmp_path)
+    runs = tmp_path / "runs"
+    published = tmp_path / "reports" / "tables"
+    published.mkdir(parents=True)
+    original = published / "reason_code_checks.csv"
+    original.write_text("published")
+    monkeypatch.setattr(reason_code_check, "experiment_run", partial(experiment_run, root=runs))
     monkeypatch.setattr(reason_code_check, "N_SAMPLE", 10)
     monkeypatch.setattr(reason_code_check, "REFIT_SEEDS", [1])
     monkeypatch.setattr(reason_code_check, "lightgbm_frame", capture)
 
-    reason_code_check.main()
+    args = ["--input", str(samples), "--models-dir", str(models)]
+    reason_code_check.main(args)
 
     assert all(levels == ["car", "home", "saved-only"] for levels, _ in calls[:3])
     assert calls[1][1] == [True] * 5
     assert all(levels == ["car", "home"] for levels, _ in calls[3:])
     assert calls[-1][1] and not any(calls[-1][1])
-    assert (tmp_path / "reason_code_checks.csv").is_file()
+    with pytest.raises(FileExistsError):
+        reason_code_check.main([*args, "--output-dir", str(published)])
+    run, = runs.iterdir()
+    assert original.read_text() == "published"
+    assert all((run / name).is_file() for name in reason_code_check.OUTPUTS)
+    manifest = json.loads((run / "manifest.json").read_text())
+    assert manifest["status"] == "completed"
+    assert manifest["sample_sizes"]["explained_oot"] == 10
+    assert set(manifest["inputs"]) == {"samples", "champion_model", "boosting_metadata"}

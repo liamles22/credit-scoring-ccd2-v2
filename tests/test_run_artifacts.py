@@ -85,7 +85,12 @@ def test_notebooks_and_checks_write_only_to_the_run_workspace(tmp_path, monkeypa
         '                 "model_parameters": {"LightGBM": {"num_leaves": 7}}}, file)'
     )])
     nbformat.write(model_notebook, source / "notebooks/04_demo.ipynb")
-    monkeypatch.setattr(run_notebooks, "CHECK_SCRIPTS", ["demo"])
+    (source / "scripts/reason_code_check.py").write_text(
+        'from pathlib import Path\nimport sys\n'
+        'assert sys.argv[1] == "--output-dir"\n'
+        '(Path(sys.argv[2]) / "reason_code_checks.csv").write_text("reasons")\n'
+    )
+    monkeypatch.setattr(run_notebooks, "CHECK_SCRIPTS", ["demo", "reason_code_check"])
     manifest = {"parameters": {}}
 
     run_notebooks.reproduce(source, run, raw, manifest)
@@ -94,6 +99,7 @@ def test_notebooks_and_checks_write_only_to_the_run_workspace(tmp_path, monkeypa
     assert published.read_text() == "published"
     assert "executed inside run" in (run / "notebooks/02_demo.ipynb").read_text()
     assert (run / "reports/tables/example.csv").read_text() == "check"
+    assert (run / "reports/tables/reason_code_checks.csv").read_text() == "reasons"
     assert manifest["input_target_version"] == TARGET_VERSION
     assert manifest["sample_sizes"] == {"oot": {"loans": 1, "defaults": 0}, "train": {"loans": 2, "defaults": 1}}
     assert manifest["parameters"]["models"] == {"LightGBM": {"num_leaves": 7}}

@@ -298,8 +298,11 @@ The command retrains the models and needs the raw CSV from `data/raw/` or a CSV 
 `--raw`. Each run gets a new ignored directory under `runs/` with executed notebook copies,
 models, figures and tables. The raw CSV is referenced from its original location.
 
-The standalone as-of, paired maturity and target sensitivity checks also create new run
-directories. Their optional `--output` or `--output-dir` flags export copies to unused paths.
+The standalone as-of, paired maturity, target sensitivity, model v2 and reason-code checks
+also create new run directories. Their optional `--output` or `--output-dir` flags export
+copies to unused paths. Run `python -m scripts.model_v2_experiment` or
+`python -m scripts.reason_code_check` after notebooks 02 and 04. Use `--input` and
+`--models-dir` to reuse samples and models from a specific notebook run.
 Each `manifest.json` records status, commit, dirty working-tree flag, input SHA-256, target
 version, parameters and sample sizes. For existing processed Parquet without target metadata,
 the input target version is recorded as unknown.

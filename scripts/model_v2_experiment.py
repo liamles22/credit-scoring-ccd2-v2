@@ -5,7 +5,9 @@ OOT rows are never loaded.
 
 Run from the project root: python -m scripts.model_v2_experiment
 """
+import argparse
 import json
+from pathlib import Path
 import pickle
 
 import lightgbm as lgb
@@ -21,9 +23,13 @@ from src.features import AFFORDABILITY, AFFORDABILITY_DIRECTIONS, add_affordabil
 from src.features_config import CATEGORICAL, NEW_IN_2016, assert_no_leakage, model_features
 from src.lightgbm_features import fit_category_levels, lightgbm_frame
 from src.metrics import gini
+from src.run_artifacts import check_new_outputs, experiment_run, export_new
 from src.split import PROCESSED_PATH, issued_between
 
-TABLES = PROJECT_ROOT / "reports" / "tables"
+OUTPUTS = (
+    "v2_lightgbm_runs.csv", "v2_best_params.json", "v2_scorecard.csv",
+    "v2_affordability_iv.csv", "v2_scorecard_features.json", "v2_decision.csv",
+)
 FIT = ("2013-07", "2016-03")
 TUNING = ("2016-04", "2016-06")
 SELECTION = ("2016-07", "2016-12")
@@ -32,6 +38,8 @@ N_TRIALS = 25
 N_BOOT = 500
 MIN_GAIN, MAX_CALIBRATION_LOSS, TIE_GAP = 0.005, 0.02, 0.002
 MIN_IV, MAX_CORR, MAX_VIF = 0.02, 0.7, 5
+LGBM_PARAMS = {"n_estimators": 5000, "learning_rate": 0.05, "subsample_freq": 1, "verbose": -1, "n_jobs": 12}
+EARLY_STOP_ROUNDS = 100
 
 
 def obs_to_pred_gap(y, p):
@@ -57,12 +65,11 @@ class Lightgbm:
         return lightgbm_frame(self.data[part], features, self.levels)
 
     def fit(self, features, params, seed):
-        m = lgb.LGBMClassifier(n_estimators=5000, learning_rate=0.05, subsample_freq=1, random_state=seed,
-                               verbose=-1, n_jobs=12,
+        m = lgb.LGBMClassifier(random_state=seed, **LGBM_PARAMS,
                                monotone_constraints=[self.directions.get(f, 0) for f in features], **params)
         m.fit(self.frame("fit", features), self.data["fit"][TARGET].to_numpy(),
               eval_X=(self.frame("tuning", features),), eval_y=(self.data["tuning"][TARGET].to_numpy(),),
-              eval_metric="auc", callbacks=[lgb.early_stopping(100, verbose=False)])
+              eval_metric="auc", callbacks=[lgb.early_stopping(EARLY_STOP_ROUNDS, verbose=False)])
         return m
 
     def tune(self, features):
@@ -82,7 +89,7 @@ class Lightgbm:
         return study.best_params
 
 
-def run_lightgbm(data, meta):
+def run_lightgbm(data, meta, output_dir: Path):
     base = model_features()
     extended = base + AFFORDABILITY
     assert_no_leakage(extended)
@@ -106,9 +113,10 @@ def run_lightgbm(data, meta):
                 seed42[name] = p
             print(rows[-1], flush=True)
     runs = pd.DataFrame(rows)
-    runs.round(5).to_csv(TABLES / "v2_lightgbm_runs.csv", index=False)
-    with open(TABLES / "v2_best_params.json", "w") as fh:
-        json.dump({"A2": params_a2, "A3": params_a3}, fh, indent=2)
+    runs.round(5).to_csv(output_dir / "v2_lightgbm_runs.csv", index=False)
+    tuned = {"A2": params_a2, "A3": params_a3}
+    with (output_dir / "v2_best_params.json").open("w") as fh:
+        json.dump(tuned, fh, indent=2)
 
     base_runs = runs[runs["variant"] == "A0"].set_index("seed")
     decisions = []
@@ -127,7 +135,7 @@ def run_lightgbm(data, meta):
     if len(passing):
         best = passing["mean_gini"].max()
         winner = passing[passing["mean_gini"] >= best - TIE_GAP].iloc[0]["variant"]  # A1, A2, A3 order
-    return d, winner
+    return d, winner, tuned
 
 
 def select_scorecard(W, y, candidates, iv):
@@ -157,9 +165,7 @@ def select_scorecard(W, y, candidates, iv):
             return kept, lr
 
 
-def run_scorecard(data):
-    with open(PROJECT_ROOT / "models" / "scorecard_logit.pkl", "rb") as fh:
-        current = pickle.load(fh)["features"]
+def run_scorecard(data, current, output_dir: Path):
     features = current + AFFORDABILITY
     numeric = [f for f in features if f not in CATEGORICAL]
     trends = {f: "auto_asc_desc" for f in numeric}
@@ -188,33 +194,69 @@ def run_scorecard(data):
     r1.update(gain=gain, ci_low=low, ci_high=high, calibration_loss=loss,
               passes=bool(gain >= MIN_GAIN and low > 0 and loss <= MAX_CALIBRATION_LOSS))
     out = pd.DataFrame([r0, r1])
-    out.round(5).to_csv(TABLES / "v2_scorecard.csv", index=False)
-    pd.Series({f: iv[f] for f in AFFORDABILITY}, name="iv").round(5).to_csv(TABLES / "v2_affordability_iv.csv")
-    with open(TABLES / "v2_scorecard_features.json", "w") as fh:
+    out.round(5).to_csv(output_dir / "v2_scorecard.csv", index=False)
+    pd.Series({f: iv[f] for f in AFFORDABILITY}, name="iv").round(5).to_csv(output_dir / "v2_affordability_iv.csv")
+    with open(output_dir / "v2_scorecard_features.json", "w") as fh:
         json.dump({"S1": s1_features, "added": [f for f in s1_features if f in AFFORDABILITY],
                    "removed": [f for f in current if f not in s1_features]}, fh, indent=2)
     return out
 
 
-def main():
+def run(samples_path: Path, metadata_path: Path, scorecard_path: Path, output_dir: Path, manifest: dict):
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    samples = pd.read_parquet(PROCESSED_PATH, filters=[("sample", "in", ["train", "test"])])
+    samples = pd.read_parquet(samples_path, filters=[("sample", "in", ["train", "test"])])
     assert set(samples["sample"].unique()) == {"train", "test"}
+    manifest["input_target_version"] = samples.attrs.get("target_version")
     samples = add_affordability(samples)
     train = samples[samples["sample"] == "train"]
     data = {"fit": train[issued_between(train, FIT)], "tuning": train[issued_between(train, TUNING)],
             "selection": train[issued_between(train, SELECTION)], "test": samples[samples["sample"] == "test"]}
     assert sum(len(data[k]) for k in ["fit", "tuning", "selection"]) == len(train)
     print({k: (len(v), round(v[TARGET].mean(), 4)) for k, v in data.items()}, flush=True)
-    with open(PROJECT_ROOT / "models" / "boosting_meta.pkl", "rb") as fh:
+    manifest["sample_sizes"] = {name: {"loans": len(rows), "defaults": int(rows[TARGET].sum())}
+                                for name, rows in data.items()}
+    with metadata_path.open("rb") as fh:
         meta = pickle.load(fh)
+    with scorecard_path.open("rb") as fh:
+        current = pickle.load(fh)["features"]
+    manifest["parameters"].update(
+        baseline_lightgbm=meta["lgb_params"], monotone_directions=meta["directions"],
+        base_features=model_features(), added_features=AFFORDABILITY, baseline_scorecard_features=current,
+    )
 
-    scorecard = run_scorecard(data)
+    scorecard = run_scorecard(data, current, output_dir)
     print(scorecard.to_string(), flush=True)
-    decisions, winner = run_lightgbm(data, meta)
-    decisions.round(5).to_csv(TABLES / "v2_decision.csv", index=False)
+    decisions, winner, tuned = run_lightgbm(data, meta, output_dir)
+    manifest["parameters"]["tuned_lightgbm"] = tuned
+    decisions.round(5).to_csv(output_dir / "v2_decision.csv", index=False)
     print(decisions.round(4).to_string(), flush=True)
     print("LightGBM winner:", winner, flush=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, default=PROCESSED_PATH, help="Labelled loans from notebook 02")
+    parser.add_argument("--models-dir", type=Path, default=PROJECT_ROOT / "models")
+    parser.add_argument("--output-dir", type=Path, help="Optional export directory for new tables")
+    args = parser.parse_args(argv)
+    if args.output_dir:
+        check_new_outputs(*(args.output_dir / name for name in OUTPUTS))
+
+    metadata = args.models_dir / "boosting_meta.pkl"
+    scorecard = args.models_dir / "scorecard_logit.pkl"
+    inputs = {"samples": args.input, "boosting_metadata": metadata, "scorecard_model": scorecard}
+    parameters = {
+        "windows": {"fit": FIT, "tuning": TUNING, "selection": SELECTION}, "seeds": SEEDS,
+        "trials": N_TRIALS, "bootstrap_draws": N_BOOT, "lightgbm": LGBM_PARAMS,
+        "early_stop_rounds": EARLY_STOP_ROUNDS, "min_gain": MIN_GAIN,
+        "max_calibration_loss": MAX_CALIBRATION_LOSS, "tie_gap": TIE_GAP,
+        "scorecard_thresholds": {"min_iv": MIN_IV, "max_corr": MAX_CORR, "max_vif": MAX_VIF},
+    }
+    with experiment_run("model-v2", inputs=inputs, parameters=parameters) as (output_dir, manifest):
+        run(args.input, metadata, scorecard, output_dir, manifest)
+        if args.output_dir:
+            for name in OUTPUTS:
+                export_new(output_dir / name, args.output_dir / name)
 
 
 if __name__ == "__main__":
