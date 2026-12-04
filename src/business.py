@@ -54,6 +54,28 @@ def strategy_row(y, loan_amnt, int_rate, risk, approval_rate: float, lgd: float 
     }
 
 
+def paired_default_rate_interval(y, baseline, candidate, n_boot: int = 1000, seed: int = 42):
+    """Return a paired 95% bootstrap interval for candidate minus baseline, holding masks fixed."""
+    if n_boot < 1:
+        raise ValueError("n_boot must be positive")
+    y = np.asarray(y)
+    if not len(y) or not baseline.any() or not candidate.any():
+        return np.nan, np.nan
+
+    # Resampling loans with replacement is equivalent to drawing counts for
+    # the eight joint states of (default, baseline approval, candidate approval).
+    counts = np.bincount(4 * y.astype(int) + 2 * baseline + candidate, minlength=8)
+    draws = np.random.default_rng(seed).multinomial(len(y), counts / len(y), size=n_boot)
+    baseline_approved = draws[:, [2, 3, 6, 7]].sum(axis=1)
+    candidate_approved = draws[:, [1, 3, 5, 7]].sum(axis=1)
+    valid = (baseline_approved > 0) & (candidate_approved > 0)
+    if not valid.any():
+        return np.nan, np.nan
+    baseline_rates = draws[valid][:, [6, 7]].sum(axis=1) / baseline_approved[valid]
+    candidate_rates = draws[valid][:, [5, 7]].sum(axis=1) / candidate_approved[valid]
+    return tuple(np.quantile(candidate_rates - baseline_rates, [0.025, 0.975]))
+
+
 def paired_difference(y, profit, mask_a, mask_b, n_boot: int = 500, seed: int = 42) -> pd.Series:
     """Bootstrap B minus A. Default-rate intervals use draws with approvals in both arms."""
     if n_boot < 1:

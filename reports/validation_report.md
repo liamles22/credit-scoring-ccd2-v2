@@ -407,6 +407,25 @@ four quarters. The Gini gain over sub-grade ranged from +0.0225 to +0.0538, with
 95% interval above zero. The result supports testing the combined ranking on a new matured
 cohort and leaves the absolute PD finding open.
 
+#### Default rates at equal approval volumes
+
+On the same quarterly cohorts and fitted scores, each strategy approves the lowest-risk
+50%, 70%, or 90% of loans, rounded to the nearest loan. Ties at the cutoff are resolved with
+a fixed seed. The approval table records the count and share of defaults among approved
+loans and the default-rate difference relative to sub-grade. Negative differences favor the
+alternative. The 95% intervals use 1,000 paired bootstrap draws of loans within each quarter,
+holding the fitted scores and approval decisions fixed. They reflect sampling variation
+conditional on these decisions and this tie-break. The analysis covers originated loans with
+observed labels, so the results describe selection within that cohort.
+
+The combined score selected loans with lower default rates than sub-grade in all 12
+quarter-by-approval comparisons. The interval excluded zero in 11 comparisons. At 70%
+approval, the reduction ranged from 0.114 to 0.206 percentage points across quarters.
+The combined score selected 359 fewer defaults than sub-grade among 204,280 approvals
+across the four quarters at that approval rate. Standalone LightGBM had a higher default
+rate than sub-grade in 11 of the 12 comparisons, with five intervals entirely above zero.
+[Quarterly approval results](tables/grade_uplift_approvals_2017.csv)
+
 ## 6. Success criteria
 
 | Criterion | Result | Status |

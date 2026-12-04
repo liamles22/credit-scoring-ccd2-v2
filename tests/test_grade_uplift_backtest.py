@@ -14,6 +14,22 @@ def test_grade_order_is_fixed_and_rejects_bad_grades():
         uplift.grade_score(pd.Series(["A1", None, "X5"]))
 
 
+def test_approval_strategies_use_equal_counts_and_sub_grade_baseline():
+    y = np.array([0] * 5 + [1] * 5)
+    grade = np.arange(10)
+    rows = pd.DataFrame(uplift.compare_approvals(y, grade, -grade, grade))
+
+    for rate, approved, extra_defaults in [(0.5, 5, 5), (0.7, 7, 3), (0.9, 9, 1)]:
+        comparison = rows.loc[rows["target_approval_rate"].eq(rate)].set_index("strategy")
+        assert comparison["approved_loans"].tolist() == [approved] * 3
+        assert comparison["approval_rate"].tolist() == [rate] * 3
+        assert comparison["approved_defaults"].tolist() == [approved - 5, 5, approved - 5]
+        assert comparison.loc["lightgbm", "default_rate_minus_sub_grade"] == extra_defaults / approved
+        assert comparison.loc["combined", ["default_rate_diff_ci_low", "default_rate_diff_ci_high"]].tolist() == [0, 0]
+    at_half = rows.loc[rows["target_approval_rate"].eq(0.5) & rows["strategy"].eq("lightgbm")].iloc[0]
+    assert at_half["default_rate_diff_ci_low"] == at_half["default_rate_diff_ci_high"] == 1
+
+
 def test_stack_uses_only_the_separate_mature_cohort(monkeypatch):
     date = pd.Timestamp("2017-01-01")
     months = pd.date_range("2015-02-01", "2017-03-01", freq="MS")

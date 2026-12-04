@@ -318,6 +318,8 @@ with `python -m scripts.paired_maturity_backtest` after notebook 02.
 
 Run the [quarterly sub-grade uplift check](reports/validation_report.md#512-incremental-ranking-value-of-lightgbm)
 with `python -m scripts.grade_uplift_backtest` after notebook 02.
+The run also writes `grade_uplift_approvals_2017.csv` with default rates and paired
+95% intervals versus sub-grade at equal approval rates of 50%, 70%, and 90%.
 
 The tests also run on GitHub Actions.
 

@@ -1,4 +1,4 @@
-"""Measure the quarterly ranking value of LightGBM alongside Lending Club sub-grade."""
+"""Compare quarterly rankings and approval strategies for LightGBM and Lending Club sub-grade."""
 
 import argparse
 from pathlib import Path
@@ -9,14 +9,17 @@ import statsmodels.api as sm
 
 from scripts.as_of_backtest import backtest_parameters, binary_target, fit_lightgbm, predict_lightgbm
 from scripts.paired_maturity_backtest import N_BOOT, paired_intervals
+from src.business import approved_mask, paired_default_rate_interval
 from src.calibration import logit
 from src.data import TARGET
 from src.features_config import assert_no_leakage, model_features
 from src.metrics import gini
 from src.run_artifacts import check_new_outputs, experiment_run, export_new, sample_counts
-from src.split import OOT, PROCESSED_PATH, as_of_masks
+from src.split import OOT, PROCESSED_PATH, SEED, as_of_masks
 
 OUTPUT_NAME = "grade_uplift_backtest_2017.csv"
+APPROVAL_OUTPUT_NAME = "grade_uplift_approvals_2017.csv"
+APPROVAL_RATES = (0.50, 0.70, 0.90)
 GRADE_ORDER = {f"{letter}{number}": 5 * i + number
                for i, letter in enumerate("ABCDEFG") for number in range(1, 6)}
 
@@ -31,6 +34,32 @@ def grade_score(grades: pd.Series) -> np.ndarray:
 
 def stack_design(grade, pd_estimate) -> np.ndarray:
     return sm.add_constant(np.column_stack([grade, logit(pd_estimate)]), has_constant="add")
+
+
+def compare_approvals(y, grade, raw, combined) -> list[dict]:
+    scores = {"sub_grade": grade, "lightgbm": raw, "combined": combined}
+    rows = []
+    for rate in APPROVAL_RATES:
+        baseline = approved_mask(grade, rate, seed=SEED)
+        baseline_defaults = int(y[baseline].sum())
+        for strategy, score in scores.items():
+            approved = baseline if strategy == "sub_grade" else approved_mask(score, rate, seed=SEED)
+            count = int(approved.sum())
+            defaults = int(y[approved].sum())
+            low, high = paired_default_rate_interval(y, baseline, approved, n_boot=N_BOOT, seed=SEED)
+            rows.append({
+                "target_approval_rate": rate,
+                "strategy": strategy,
+                "evaluation_loans": len(y),
+                "approved_loans": count,
+                "approval_rate": count / len(y),
+                "approved_defaults": defaults,
+                "approved_default_rate": defaults / count,
+                "default_rate_minus_sub_grade": (defaults - baseline_defaults) / count,
+                "default_rate_diff_ci_low": low,
+                "default_rate_diff_ci_high": high,
+            })
+    return rows
 
 
 def run_fold(data: pd.DataFrame, date: pd.Timestamp, features: list) -> dict:
@@ -74,6 +103,7 @@ def run_fold(data: pd.DataFrame, date: pd.Timestamp, features: list) -> dict:
         "lightgbm_minus_grade_ci_high": intervals[2, 1],
         "grade_coefficient": model.params[1],
         "lightgbm_logit_coefficient": model.params[2],
+        "approval_rows": compare_approvals(y, grade, raw, combined),
     }
 
 
@@ -92,17 +122,23 @@ def main():
     parameters["stack_fit_months"] = parameters.pop("calibration_months")
     parameters.update(stack="logistic on ordered sub-grade and raw LightGBM log-odds",
                       grade_order=list(GRADE_ORDER), bootstrap_draws=N_BOOT)
+    parameters.update(approval_rates=APPROVAL_RATES, approval_seed=SEED,
+                      approval_bootstrap="paired within quarter, fixed approval masks")
     with experiment_run("grade-uplift", inputs={"samples": args.input}, parameters=parameters) as (run, manifest):
         samples = pd.read_parquet(args.input, columns=["issue_d", TARGET, "sub_grade", *features])
         manifest["input_target_version"] = samples.attrs.get("target_version")
         rows = []
+        approval_rows = []
         for date in pd.date_range(*OOT, freq="QS"):
             print(f"Backtesting {date.date()}", flush=True)
-            rows.append(run_fold(samples, date, features))
+            fold = run_fold(samples, date, features)
+            approval_rows.extend({"as_of_date": date.date(), **row} for row in fold.pop("approval_rows"))
+            rows.append(fold)
         summary = pd.DataFrame(rows).round(6)
         manifest["sample_sizes"] = sample_counts(summary, "as_of_date")
         output = run / OUTPUT_NAME
         summary.to_csv(output, index=False)
+        pd.DataFrame(approval_rows).round(6).to_csv(run / APPROVAL_OUTPUT_NAME, index=False)
         if args.output:
             export_new(output, args.output)
         print(summary.to_string(index=False))

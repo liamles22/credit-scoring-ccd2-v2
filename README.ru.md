@@ -320,7 +320,9 @@ Parquet без соответствующих метаданных остаёт�
 командой `python -m scripts.paired_maturity_backtest`.
 
 После ноутбука 02 команда `python -m scripts.grade_uplift_backtest` сравнивает
-sub-grade и его комбинацию с LightGBM по кварталам. [Методика и результаты](reports/validation_report.md#512-incremental-ranking-value-of-lightgbm)
+sub-grade, LightGBM и их комбинацию по кварталам. Файл `grade_uplift_approvals_2017.csv`
+содержит доли дефолтов и парные 95%-ные интервалы разницы с sub-grade при одинаковой
+доле одобрений в 50%, 70% и 90%. [Методика и результаты](reports/validation_report.md#512-incremental-ranking-value-of-lightgbm)
 
 Тесты также запускаются в GitHub Actions.
 
