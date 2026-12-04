@@ -8,6 +8,7 @@
 import numpy as np
 import statsmodels.api as sm
 from scipy.optimize import brentq
+from scipy.special import expit
 
 
 def logit(p):
@@ -15,14 +16,25 @@ def logit(p):
     return np.log(p / (1 - p))
 
 
-def expit(x):
-    return 1 / (1 + np.exp(-np.asarray(x, dtype=float)))
+def _fit_inputs(pd_, y):
+    predictions = np.asarray(pd_, dtype=float)
+    outcomes = np.asarray(y, dtype=float)
+    if predictions.ndim != 1 or outcomes.shape != predictions.shape:
+        raise ValueError("Predictions and outcomes must be one-dimensional and have equal length")
+    if not np.all((0 <= predictions) & (predictions <= 1)):
+        raise ValueError("Predicted probabilities must be finite and between 0 and 1")
+    if not np.isin(outcomes, [0, 1]).all() or np.unique(outcomes).size != 2:
+        raise ValueError("Calibration requires both outcome classes and binary labels")
+    return logit(predictions), outcomes
 
 
 class InterceptShift:
     def fit(self, pd_, y):
-        z, target = logit(pd_), float(np.mean(y))
-        self.shift_ = brentq(lambda s: expit(z + s).mean() - target, -5, 5)
+        z, outcomes = _fit_inputs(pd_, y)
+        target = outcomes.mean()
+        target_logit = np.log(target) - np.log1p(-target)
+        lo, hi = target_logit - z.max() - 1, target_logit - z.min() + 1
+        self.shift_ = brentq(lambda s: expit(z + s).mean() - target, lo, hi)
         return self
 
     def transform(self, pd_):
@@ -31,8 +43,16 @@ class InterceptShift:
 
 class LogisticRecalibration:
     def fit(self, pd_, y):
-        res = sm.Logit(np.asarray(y), sm.add_constant(logit(pd_))).fit(disp=0)
-        self.a_, self.b_ = res.params
+        z, outcomes = _fit_inputs(pd_, y)
+        if np.ptp(z) == 0:
+            raise ValueError("Logistic recalibration requires varying predicted probabilities")
+        res = sm.Logit(outcomes, sm.add_constant(z)).fit(disp=0)
+        intercept, slope = res.params
+        if not res.mle_retvals["converged"] or not np.isfinite(res.params).all():
+            raise ValueError("Logistic recalibration did not converge to finite parameters")
+        if slope <= 0:
+            raise ValueError("Logistic recalibration requires a positive slope to preserve ranking")
+        self.a_, self.b_ = intercept, slope
         return self
 
     def transform(self, pd_):
