@@ -76,3 +76,25 @@ def test_hosmer_lemeshow_degrees_of_freedom():
 def test_hosmer_lemeshow_requires_explicit_sample_type():
     with pytest.raises(TypeError):
         hosmer_lemeshow([0, 1], [0.1, 0.2])
+
+
+def test_calibration_keeps_tied_scores_together_and_is_order_invariant():
+    y = np.array([0] * 10 + [1] * 10 + [0, 1])
+    pd_ = np.array([0.5] * 20 + [0.8] * 2)
+    order = np.random.default_rng(42).permutation(len(y))
+
+    table = calibration_table(y, pd_, n_bins=10)
+    pd.testing.assert_frame_equal(table, calibration_table(y[order], pd_[order], n_bins=10))
+    assert table["loans"].tolist() == [20, 2]
+    assert table["default_rate"].tolist() == [0.5, 0.5]
+
+
+def test_hosmer_lemeshow_uses_the_number_of_occupied_buckets():
+    from scipy.stats import chi2
+
+    y = [0, 1] * 5 + [0] * 5 + [1] * 5
+    pd_ = [0.1] * 10 + [0.5] * 10
+    stat, p = hosmer_lemeshow(y, pd_, out_of_sample=True)
+
+    assert p == pytest.approx(chi2.sf(stat, 2))
+    assert np.isnan(hosmer_lemeshow(y, pd_, out_of_sample=False)[1])

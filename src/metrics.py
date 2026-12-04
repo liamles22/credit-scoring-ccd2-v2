@@ -31,13 +31,19 @@ def psi(expected, actual, eps: float = 1e-4) -> float:
 def calibration_table(y, pd_, n_bins: int = 10) -> pd.DataFrame:
     """Predicted vs observed default rate by bucket of predicted PD, with a binomial test.
 
+    Equal predicted probabilities stay together, so fewer than `n_bins` buckets may be occupied.
     `binomial_p` is the two-sided p-value of observing the bucket's defaults if the true
     default rate were the mean predicted PD of the bucket.
     """
     from scipy.stats import binomtest
 
-    d = pd.DataFrame({"y": np.asarray(y), "pd": np.asarray(pd_)})
-    d["bucket"] = pd.qcut(d["pd"].rank(method="first"), n_bins, labels=False) + 1
+    d = pd.DataFrame({"y": np.asarray(y), "pd": np.asarray(pd_, dtype=float)})
+    if d.empty or n_bins < 1:
+        raise ValueError("Calibration requires observations and a positive bucket count")
+    if not d["y"].isin([0, 1]).all() or not d["pd"].between(0, 1).all():
+        raise ValueError("Calibration requires binary outcomes and probabilities between 0 and 1")
+    midpoint = (d["pd"].rank(method="average") - 0.5) / len(d)
+    d["bucket"] = pd.factorize(np.floor(midpoint * n_bins), sort=True)[0] + 1
     t = d.groupby("bucket").agg(loans=("y", "size"), defaults=("y", "sum"),
                                 mean_pd=("pd", "mean"), default_rate=("y", "mean"))
     t["binomial_p"] = [binomtest(int(r.defaults), int(r.loans), r.mean_pd).pvalue for r in t.itertuples()]
@@ -47,15 +53,20 @@ def calibration_table(y, pd_, n_bins: int = 10) -> pd.DataFrame:
 def hosmer_lemeshow(y, pd_, *, out_of_sample: bool, n_bins: int = 10):
     """Hosmer-Lemeshow statistic and p-value over buckets of predicted PD.
 
-    `out_of_sample` must be stated: degrees of freedom are n_bins - 2 on the fitting sample
-    and n_bins on a sample the model never saw, where no parameters were estimated.
+    Degrees of freedom use the occupied buckets, with two subtracted on the fitting sample.
+    A nonpositive degrees of freedom leaves the p-value undefined.
     """
     from scipy.stats import chi2
 
     t = calibration_table(y, pd_, n_bins)
     expected = t["loans"] * t["mean_pd"]
-    stat = (((t["defaults"] - expected) ** 2) / (expected * (1 - t["mean_pd"]))).sum()
-    return float(stat), float(chi2.sf(stat, n_bins if out_of_sample else n_bins - 2))
+    variance = expected * (1 - t["mean_pd"])
+    residual = t["defaults"] - expected
+    deterministic = np.where(residual.eq(0), 0.0, np.inf)
+    terms = (residual ** 2).div(variance.where(variance.gt(0))).where(variance.gt(0), deterministic)
+    stat = float(terms.sum())
+    degrees = len(t) if out_of_sample else len(t) - 2
+    return stat, float(chi2.sf(stat, degrees)) if degrees > 0 else np.nan
 
 
 def iv(bins, y, eps: float = 1e-4) -> float:
