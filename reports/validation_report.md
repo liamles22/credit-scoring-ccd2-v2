@@ -374,6 +374,39 @@ interval spanning zero. The retrospective arm's intervals against sub-grade also
 in all four quarters. The experiment measures how the maturity rule affects this fixed
 specification. The historical champion used a different configuration.
 
+### 5.12 Incremental ranking value of LightGBM
+
+This check compares ordered Lending Club sub-grade (A1 through G5), standalone LightGBM and
+a logistic combination of sub-grade and the raw LightGBM log-odds. All three are evaluated on
+the same labelled loans in each 2017 quarter. The evaluation uses the current target policy.
+
+The experiment reuses the fixed plain LightGBM and maturity rule from section 5.9. The base
+model has separate fit and early-stopping cohorts. The combination is fitted on the latest
+three eligible issue months, a cohort separate from both base-model development slices.
+Eligible loan outcomes have reached the 12-month horizon plus the three-month buffer at the
+deployment date under the snapshot proxy. Sub-grade enters the combination and benchmark
+only. It remains outside the LightGBM feature list.
+
+The 95% intervals are based on 1,000 paired, outcome-stratified bootstrap draws within each
+quarter, conditional on the fitted scores. The 2017 cohorts were studied previously. This
+experiment evaluates ranking, and the historical monotone champion used a different model
+specification.
+
+Run `python -m scripts.grade_uplift_backtest` after notebook 02. New runs write to `runs/`.
+[Quarterly results](tables/grade_uplift_backtest_2017.csv)
+
+| 2017 quarter | Loans | Sub-grade Gini | LightGBM Gini | Combined Gini | Combined minus sub-grade (95% CI) |
+|---|---:|---:|---:|---:|---:|
+| Q1 | 68,836 | 0.4226 | 0.3798 | 0.4451 | +0.0225 [+0.0126, +0.0310] |
+| Q2 | 72,261 | 0.4071 | 0.3849 | 0.4374 | +0.0303 [+0.0222, +0.0383] |
+| Q3 | 79,157 | 0.4134 | 0.3929 | 0.4459 | +0.0324 [+0.0241, +0.0408] |
+| Q4 | 71,574 | 0.4172 | 0.4177 | 0.4711 | +0.0538 [+0.0435, +0.0639] |
+
+Across 291,828 loans, the combined score ranked better than either standalone score in all
+four quarters. The Gini gain over sub-grade ranged from +0.0225 to +0.0538, with each paired
+95% interval above zero. The result supports testing the combined ranking on a new matured
+cohort and leaves the absolute PD finding open.
+
 ## 6. Success criteria
 
 | Criterion | Result | Status |

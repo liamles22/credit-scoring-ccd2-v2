@@ -319,6 +319,9 @@ Parquet без соответствующих метаданных остаёт�
 После ноутбука 02 запусти [парное сравнение по зрелости меток](reports/validation_report.md#511-paired-maturity-comparison)
 командой `python -m scripts.paired_maturity_backtest`.
 
+После ноутбука 02 команда `python -m scripts.grade_uplift_backtest` сравнивает
+sub-grade и его комбинацию с LightGBM по кварталам. [Методика и результаты](reports/validation_report.md#512-incremental-ranking-value-of-lightgbm)
+
 Тесты также запускаются в GitHub Actions.
 
 ## Тесты

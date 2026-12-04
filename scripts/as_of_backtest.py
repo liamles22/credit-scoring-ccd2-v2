@@ -37,14 +37,12 @@ def binary_target(part: pd.DataFrame, name: str, as_of: pd.Timestamp) -> pd.Seri
     return y
 
 
-def fit_model(data: pd.DataFrame, masks: dict, as_of: pd.Timestamp, features: list):
-    """Fit LightGBM and the intercept shift on their respective development cohorts."""
+def fit_lightgbm(data: pd.DataFrame, masks: dict, as_of: pd.Timestamp, features: list):
+    """Fit LightGBM on its development cohort with a separate early-stopping cohort."""
     fit = data.loc[masks["fit"], [*features, TARGET]]
     stop = data.loc[masks["early_stop"], [*features, TARGET]]
-    cal = data.loc[masks["calibration"], [*features, TARGET]]
     y_fit = binary_target(fit, "fit", as_of)
     y_stop = binary_target(stop, "early stopping", as_of)
-    y_cal = binary_target(cal, "calibration", as_of)
 
     levels = fit_category_levels(fit, [column for column in CATEGORICAL if column in features])
     model = lgb.LGBMClassifier(**MODEL_PARAMS)
@@ -53,15 +51,28 @@ def fit_model(data: pd.DataFrame, masks: dict, as_of: pd.Timestamp, features: li
         eval_X=(lightgbm_frame(stop, features, levels),), eval_y=(y_stop,),
         callbacks=[lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)],
     )
-    raw_cal = model.predict_proba(lightgbm_frame(cal, features, levels))[:, 1]
-    calibrator = InterceptShift().fit(raw_cal, y_cal)
+    return model, levels
+
+
+def predict_lightgbm(fitted, evaluation: pd.DataFrame, features: list):
+    model, levels = fitted
+    return model.predict_proba(lightgbm_frame(evaluation, features, levels))[:, 1]
+
+
+def fit_model(data: pd.DataFrame, masks: dict, as_of: pd.Timestamp, features: list):
+    """Fit LightGBM and the intercept shift on their respective development cohorts."""
+    calibration = data.loc[masks["calibration"], [*features, TARGET]]
+    y = binary_target(calibration, "calibration", as_of)
+    model, levels = fit_lightgbm(data, masks, as_of, features)
+    raw = predict_lightgbm((model, levels), calibration, features)
+    calibrator = InterceptShift().fit(raw, y)
 
     return model, calibrator, levels
 
 
 def predict_model(fitted, evaluation: pd.DataFrame, features: list):
     model, calibrator, levels = fitted
-    raw = model.predict_proba(lightgbm_frame(evaluation, features, levels))[:, 1]
+    raw = predict_lightgbm((model, levels), evaluation, features)
     return raw, calibrator.transform(raw)
 
 

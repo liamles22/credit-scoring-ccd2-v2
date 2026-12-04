@@ -1,0 +1,49 @@
+from functools import partial
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from scripts import grade_uplift_backtest as uplift
+from src.data import TARGET, observed_long_enough
+
+
+def test_grade_order_is_fixed_and_rejects_bad_grades():
+    assert uplift.grade_score(pd.Series(["G5", "B1", "A5", "A1"])).tolist() == [35, 6, 5, 1]
+    with pytest.raises(ValueError, match="A1 through G5"):
+        uplift.grade_score(pd.Series(["A1", None, "X5"]))
+
+
+def test_stack_uses_only_the_separate_mature_cohort(monkeypatch):
+    date = pd.Timestamp("2017-01-01")
+    months = pd.date_range("2015-02-01", "2017-03-01", freq="MS")
+    issue = np.repeat(months, 120)
+    rng = np.random.default_rng(42)
+    grades = rng.integers(1, 6, len(issue))
+    raw = rng.uniform(0.05, 0.6, len(issue))
+    risk = 1 / (1 + np.exp(2 - 0.4 * grades - 3 * raw))
+    data = pd.DataFrame({
+        "issue_d": issue, "sub_grade": [f"A{g}" for g in grades], "raw": raw,
+        TARGET: (rng.random(len(issue)) < risk).astype(int),
+    })
+
+    def fit_lightgbm(data, masks, as_of, features):
+        for name in ("fit", "early_stop", "calibration"):
+            assert observed_long_enough(data.loc[masks[name]], as_of).all()
+        assert not (masks["calibration"] & (masks["fit"] | masks["early_stop"] | masks["evaluation"])).any()
+        return None
+
+    monkeypatch.setattr(uplift, "fit_lightgbm", fit_lightgbm)
+    monkeypatch.setattr(uplift, "predict_lightgbm", lambda fitted, rows, features: rows["raw"].to_numpy())
+    monkeypatch.setattr(uplift, "paired_intervals", partial(uplift.paired_intervals, n_boot=15))
+
+    first = uplift.run_fold(data, date, ["raw"])
+    changed = data["issue_d"].ge(date)
+    data.loc[changed, TARGET] = 1 - data.loc[changed, TARGET]
+    second = uplift.run_fold(data, date, ["raw"])
+
+    assert first["stack_fit_loans"] == first["evaluation_loans"] == 360
+    assert first["stack_fit_last_issue_month"] == "2015-10"
+    assert first["grade_coefficient"] == second["grade_coefficient"]
+    assert first["lightgbm_logit_coefficient"] == second["lightgbm_logit_coefficient"]
+    assert first["combined_gini"] == pytest.approx(-second["combined_gini"])

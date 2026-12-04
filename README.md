@@ -316,6 +316,9 @@ with `python -m scripts.as_of_backtest`.
 Run the [paired maturity comparison](reports/validation_report.md#511-paired-maturity-comparison)
 with `python -m scripts.paired_maturity_backtest` after notebook 02.
 
+Run the [quarterly sub-grade uplift check](reports/validation_report.md#512-incremental-ranking-value-of-lightgbm)
+with `python -m scripts.grade_uplift_backtest` after notebook 02.
+
 The tests also run on GitHub Actions.
 
 ## Tests
