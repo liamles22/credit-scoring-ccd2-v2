@@ -24,9 +24,21 @@ LightGBM model, and scores a 400-loan holdout. It runs three affordability scena
 on the predictions. No Lending Club data or pretrained models are required.
 [Affordability scenarios](docs/affordability_scenarios.md)
 
-The command writes `synthetic_loans.csv`, `lightgbm.txt`, `predictions.csv`, and
-`affordability.csv` to `demo_output/`. Use `--output-dir` to choose another directory.
-GitHub Actions runs the same command. The synthetic output illustrates the workflow.
+The command writes `synthetic_loans.csv`, `holdout_loans.csv`, `lightgbm.txt`,
+`predictions.csv`, and `affordability.csv` to `demo_output/`. Use `--output-dir` to choose another directory.
+
+Score the holdout from its input CSV and saved model in a separate process.
+
+```bash
+python -m scripts.score_csv --input demo_output/holdout_loans.csv \
+  --model demo_output/lightgbm.txt --output demo_output/scored_loans.csv
+```
+
+For new rows, supply `annual_inc`, `dti` (percent), `loan_amnt`, `revol_bal`,
+`tot_cur_bal`, `total_rev_hi_lim`, and `purpose`. Blank values and unseen purposes
+follow the model's missing-value routing. The output preserves input rows and columns
+and appends `pd`. Use a new output path. GitHub Actions compares these predictions with
+the Quickstart predictions.
 
 ## Key results
 

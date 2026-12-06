@@ -17,3 +17,23 @@ jobs:
       - run: python -m pytest
       - name: Run synthetic quickstart
         run: python -m scripts.quickstart --output-dir "${{ runner.temp }}/ccd2-quickstart"
+      - name: Verify standalone CSV scoring
+        env:
+          DEMO_DIR: ${{ runner.temp }}/ccd2-quickstart
+        run: |
+          python -m scripts.score_csv --input "$DEMO_DIR/holdout_loans.csv" \
+            --model "$DEMO_DIR/lightgbm.txt" --output "$DEMO_DIR/scored_loans.csv"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          import numpy as np
+          import pandas as pd
+
+          demo = Path(os.environ["DEMO_DIR"])
+          inputs = pd.read_csv(demo / "holdout_loans.csv")
+          actual = pd.read_csv(demo / "scored_loans.csv")
+          expected = pd.read_csv(demo / "predictions.csv")
+          pd.testing.assert_frame_equal(actual.drop(columns="pd"), inputs)
+          np.testing.assert_array_equal(actual["pd"], expected["pd"])
+          PY

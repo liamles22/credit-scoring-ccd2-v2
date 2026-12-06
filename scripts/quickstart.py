@@ -7,13 +7,11 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
+from scripts.score_csv import CATEGORICAL, FEATURES, INPUT_COLUMNS, score_loans
 from src.affordability import summarize_scenarios
-from src.features import AFFORDABILITY, add_affordability
+from src.features import add_affordability
 from src.features_config import assert_no_leakage
-from src.lightgbm_features import fit_category_levels, lightgbm_frame, saved_category_levels
-
-FEATURES = ["annual_inc", "dti", "purpose", *AFFORDABILITY]
-CATEGORICAL = ["purpose"]
+from src.lightgbm_features import fit_category_levels, lightgbm_frame
 
 
 def synthetic_loans(n: int, rng: np.random.Generator) -> pd.DataFrame:
@@ -58,16 +56,14 @@ def run(output_dir: Path) -> None:
     model_path = output_dir / "lightgbm.txt"
     model.booster_.save_model(str(model_path))
     restored = lgb.Booster(model_file=str(model_path))
-    scored = lightgbm_frame(evaluation, FEATURES, saved_category_levels(restored, CATEGORICAL))
-    probabilities = restored.predict(scored, num_threads=1)
+    probabilities = score_loans(restored, holdout)
     np.testing.assert_allclose(probabilities, expected)
 
     predictions = holdout[["annual_inc", "dti", "proposed_payment", "default_12m"]].assign(pd=probabilities)
-    if not predictions["pd"].between(0, 1).all():
-        raise ValueError("The reloaded model produced invalid probabilities")
     scenarios = summarize_scenarios(predictions)
     dataset = pd.concat([training.assign(sample="train"), holdout.assign(sample="holdout")], ignore_index=True)
     dataset.to_csv(output_dir / "synthetic_loans.csv", index=False)
+    holdout[INPUT_COLUMNS].to_csv(output_dir / "holdout_loans.csv", index=False)
     predictions.to_csv(output_dir / "predictions.csv", index=False)
     scenarios.to_csv(output_dir / "affordability.csv", index=False)
     print(f"Scored {len(predictions):,} synthetic holdout loans. Outputs: {output_dir.resolve()}")

@@ -20,9 +20,21 @@ python -m scripts.quickstart
 сценария affordability. Данные Lending Club и готовые модели для запуска не нужны.
 [Сценарии affordability](docs/affordability_scenarios.md)
 
-В `demo_output/` появятся `synthetic_loans.csv`, `lightgbm.txt`, `predictions.csv`
-и `affordability.csv`. Другую папку можно указать через `--output-dir`. Та же
-команда запускается в GitHub Actions. Результаты показывают, как работает пайплайн.
+В `demo_output/` появятся `synthetic_loans.csv`, `holdout_loans.csv`, `lightgbm.txt`,
+`predictions.csv` и `affordability.csv`. Другую папку можно указать через `--output-dir`.
+
+Сохранённая модель позволяет посчитать PD для CSV отдельной командой.
+
+```bash
+python -m scripts.score_csv --input demo_output/holdout_loans.csv \
+  --model demo_output/lightgbm.txt --output demo_output/scored_loans.csv
+```
+
+Для новых строк нужны колонки `annual_inc`, `dti` (в процентах), `loan_amnt`,
+`revol_bal`, `tot_cur_bal`, `total_rev_hi_lim` и `purpose`. Пустые значения и незнакомые
+категории `purpose` модель обрабатывает как пропуски. Команда сохраняет входные строки
+и колонки и добавляет `pd`. Укажи новый путь для выходного файла. GitHub Actions сверяет
+эти прогнозы с результатами Quickstart.
 
 ## Ключевые результаты
 
