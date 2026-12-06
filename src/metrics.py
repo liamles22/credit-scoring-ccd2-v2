@@ -28,10 +28,11 @@ def psi(expected, actual, eps: float = 1e-4) -> float:
     return float(((a - e) * np.log(a / e)).sum())
 
 
-def calibration_table(y, pd_, n_bins: int = 10) -> pd.DataFrame:
+def calibration_table(y, pd_, n_bins: int = 10, *, bucket_score=None) -> pd.DataFrame:
     """Predicted vs observed default rate by bucket of predicted PD, with a binomial test.
 
     Equal predicted probabilities stay together, so fewer than `n_bins` buckets may be occupied.
+    Pass `bucket_score` to assign several sets of probabilities to the same reference groups.
     `binomial_p` is the two-sided p-value of observing the bucket's defaults if the true
     default rate were the mean predicted PD of the bucket.
     """
@@ -42,7 +43,10 @@ def calibration_table(y, pd_, n_bins: int = 10) -> pd.DataFrame:
         raise ValueError("Calibration requires observations and a positive bucket count")
     if not d["y"].isin([0, 1]).all() or not d["pd"].between(0, 1).all():
         raise ValueError("Calibration requires binary outcomes and probabilities between 0 and 1")
-    midpoint = (d["pd"].rank(method="average") - 0.5) / len(d)
+    rank_score = d["pd"] if bucket_score is None else pd.Series(np.asarray(bucket_score, dtype=float))
+    if len(rank_score) != len(d) or not np.isfinite(rank_score).all():
+        raise ValueError("Calibration bucket scores must be finite and match the observation count")
+    midpoint = (rank_score.rank(method="average") - 0.5) / len(d)
     d["bucket"] = pd.factorize(np.floor(midpoint * n_bins), sort=True)[0] + 1
     t = d.groupby("bucket").agg(loans=("y", "size"), defaults=("y", "sum"),
                                 mean_pd=("pd", "mean"), default_rate=("y", "mean"))

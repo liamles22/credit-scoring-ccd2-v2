@@ -298,6 +298,35 @@ narrowed from 0.043 in Q1 to 0.004 in Q4. The intercept shift moved the observed
 closer to one in every quarter, although calibrated PD still underestimated the observed default
 rate in Q1 and Q2. See the [quarterly results](tables/as_of_backtest_2017.csv) for the full metrics.
 
+#### Quarterly comparison of recalibration methods
+
+The extended backtest uses the current target policy and the same 291,828 labelled loans as
+section 5.12 across four evaluation quarters. In each fold, the intercept shift and Platt
+recalibration are fitted to the same three mature issue months. All three variants score
+the same evaluation loans. Each quarter has up to ten risk groups defined by the raw PD
+ranking, with ties kept together, so each curve uses the same loans in each group.
+
+Brier score measures squared probability error, with lower values preferred. The calibration
+slope comes from a logistic regression of observed outcomes on predicted log-odds, with a
+free intercept. A slope of one is the target. An intercept shift changes the average predicted
+risk and leaves this slope unchanged.
+
+| 2017 quarter | Brier, raw / shift / Platt | Observed / predicted, raw / shift / Platt | Calibration slope, raw / shift / Platt |
+|---|---|---|---|
+| Q1 | 0.038506 / 0.038419 / 0.038432 | 1.453 / 1.304 / 1.313 | 0.930 / 0.930 / 0.867 |
+| Q2 | 0.040686 / 0.040490 / 0.040484 | 1.517 / 1.219 / 1.212 | 0.920 / 0.920 / 0.961 |
+| Q3 | 0.039546 / 0.039378 / 0.039353 | 1.447 / 1.052 / 1.043 | 0.896 / 0.896 / 0.955 |
+| Q4 | 0.036033 / 0.036041 / 0.036000 | 1.091 / 1.010 / 0.995 | 0.911 / 0.911 / 1.008 |
+
+Platt had a lower Brier score than raw PD in all four quarters and a lower score than the
+intercept shift in three quarters. Both adjustments left mean PD below observed defaults in
+the first half of 2017. This exploratory comparison reuses previously studied 2017 cohorts
+and leaves the champion's absolute PD finding open.
+
+[Quarterly calibration metrics](tables/as_of_calibration_2017.csv) · [Risk group results](tables/as_of_calibration_buckets_2017.csv)
+
+![Observed and predicted default rates by risk group for each 2017 quarter](figures/as_of_calibration_2017.png)
+
 ### 5.10 Unresolved labels and late status
 
 The current 12-month proxy leaves the outcome missing if the status is unrecognised or payment

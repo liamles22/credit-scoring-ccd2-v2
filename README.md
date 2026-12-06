@@ -312,6 +312,9 @@ saved model uses the levels stored in its booster. Published experiment tables r
 Run the pipeline to measure the effect on the reported OOT results.
 Run the [2017 deployment-date backtest](reports/validation_report.md#59-deployment-date-backtest) after notebook 02
 with `python -m scripts.as_of_backtest`.
+It also writes quarterly [calibration metrics](reports/tables/as_of_calibration_2017.csv),
+[risk group results](reports/tables/as_of_calibration_buckets_2017.csv), and a
+[calibration plot](reports/figures/as_of_calibration_2017.png) for raw PD, intercept shift, and Platt recalibration.
 
 Run the [paired maturity comparison](reports/validation_report.md#511-paired-maturity-comparison)
 with `python -m scripts.paired_maturity_backtest` after notebook 02.

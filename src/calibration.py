@@ -5,10 +5,13 @@
 * Logistic (Platt) recalibration: logit(PD') = a + b * logit(PD), fitted by logistic
   regression on the calibration sample; b also corrects PDs that are too steep or too flat.
 """
+import warnings
+
 import numpy as np
 import statsmodels.api as sm
 from scipy.optimize import brentq
 from scipy.special import expit
+from statsmodels.tools.sm_exceptions import PerfectSeparationError, PerfectSeparationWarning
 
 
 def logit(p):
@@ -26,6 +29,20 @@ def _fit_inputs(pd_, y):
     if not np.isin(outcomes, [0, 1]).all() or np.unique(outcomes).size != 2:
         raise ValueError("Calibration requires both outcome classes and binary labels")
     return logit(predictions), outcomes
+
+
+def calibration_slope(pd_, y) -> float:
+    """Estimate the slope of outcomes on log-odds with a free intercept and slope."""
+    z, outcomes = _fit_inputs(pd_, y)
+    if np.ptp(z) == 0:
+        return np.nan
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PerfectSeparationWarning)
+        try:
+            result = sm.GLM(outcomes, sm.add_constant(z), family=sm.families.Binomial()).fit()
+        except (PerfectSeparationError, PerfectSeparationWarning, np.linalg.LinAlgError):
+            return np.nan
+    return float(result.params[1]) if result.converged and np.isfinite(result.params).all() else np.nan
 
 
 class InterceptShift:

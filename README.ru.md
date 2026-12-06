@@ -315,6 +315,9 @@ Parquet без соответствующих метаданных остаёт�
 Чтобы оценить влияние изменения на OOT, нужно заново запустить пайплайн.
 После ноутбука 02 запусти [бэктест на даты принятия решений](reports/validation_report.md#59-deployment-date-backtest)
 командой `python -m scripts.as_of_backtest`.
+Он сохраняет [метрики калибровки](reports/tables/as_of_calibration_2017.csv),
+[таблицу по группам риска](reports/tables/as_of_calibration_buckets_2017.csv) и
+[график](reports/figures/as_of_calibration_2017.png) для исходной PD, сдвига intercept и калибровки Платта.
 
 После ноутбука 02 запусти [парное сравнение по зрелости меток](reports/validation_report.md#511-paired-maturity-comparison)
 командой `python -m scripts.paired_maturity_backtest`.
