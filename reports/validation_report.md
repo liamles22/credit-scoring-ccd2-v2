@@ -455,6 +455,51 @@ across the four quarters at that approval rate. Standalone LightGBM had a higher
 rate than sub-grade in 11 of the 12 comparisons, with five intervals entirely above zero.
 [Quarterly approval results](tables/grade_uplift_approvals_2017.csv)
 
+#### January–February 2018 follow-up
+
+Run `python -m scripts.grade_uplift_backtest --early-2018` after notebooks 01 and 02.
+The same model specification, approval rates and bootstrap procedure are applied with a
+January 2018 deployment date. The combination uses maturity-gated development labels
+through October 2016. Evaluation covers individual 36-month loans issued in January and
+February 2018, with at least one month of buffer beyond the performance horizon in the
+March 2019 snapshot. There were 41,466 labelled loans and 696 unresolved outcomes.
+
+The combined score reached a Gini of 0.4866 versus 0.4259 for sub-grade and 0.4334 for
+LightGBM. The difference versus sub-grade was +0.0607 (95% CI +0.0438 to +0.0773).
+
+| Approval rate | Approved per strategy | Sub-grade default rate | LightGBM default rate | Combined default rate | Combined minus sub-grade, pp (95% CI) |
+|---:|---:|---:|---:|---:|---:|
+| 50% | 20,733 | 1.341% | 1.413% | 1.167% | −0.174 (−0.295 to −0.033) |
+| 70% | 29,026 | 2.005% | 2.043% | 1.774% | −0.231 (−0.342 to −0.120) |
+| 90% | 37,319 | 2.822% | 2.723% | 2.605% | −0.217 (−0.303 to −0.125) |
+
+At 70% approval, the combined score selected 67 fewer observed defaults than sub-grade.
+The cohort was previously studied with different models. This follow-up measures selection
+among loans with observed outcomes over a two-month origination window.
+
+[2018 ranking results](tables/grade_uplift_backtest_early_2018.csv) · [2018 approval results](tables/grade_uplift_approvals_early_2018.csv)
+
+#### Sensitivity to ties at the approval cutoff
+
+Each strategy fills the remaining approval slots uniformly among loans whose scores equal
+the cutoff. The expected number of defaults in those slots is the number of slots times
+the observed default share of that tied group. Counts below the cutoff are fixed. The
+minimum and maximum follow by filling slots with non-defaults or defaults first. For a
+comparison, subtracting opposite endpoints gives a conservative range for the difference.
+These are bounds on choices within the observed cohort. Sampling uncertainty is reported
+separately by the paired bootstrap in the approval tables.
+
+In 2017, the combined score had a lower expected default rate than sub-grade in all
+12 quarter-by-approval comparisons. The upper bound stayed below zero in seven.
+
+In early 2018 at 70% approval, sub-grade had 1,990 loans with the cutoff score and 1,823
+slots to fill. Averaged over uniform tie-breaking, the combination's default rate was
+0.216 percentage points lower. Across all cutoff choices, the difference could range
+from −0.238 to +0.021 percentage points. At 50% and 90% approval, the difference stayed
+negative even at the upper bound.
+
+[2017 cutoff sensitivity](tables/grade_uplift_cutoff_ties_2017.csv) · [Early 2018 cutoff sensitivity](tables/grade_uplift_cutoff_ties_early_2018.csv)
+
 ## 6. Success criteria
 
 | Criterion | Result | Status |

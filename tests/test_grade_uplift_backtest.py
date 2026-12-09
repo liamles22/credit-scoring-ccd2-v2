@@ -30,6 +30,30 @@ def test_approval_strategies_use_equal_counts_and_sub_grade_baseline():
     assert at_half["default_rate_diff_ci_low"] == at_half["default_rate_diff_ci_high"] == 1
 
 
+def test_early_2018_loader_keeps_only_mature_labelled_individual_loans(tmp_path):
+    interim = pd.DataFrame({
+        "issue_d": pd.to_datetime(["2018-01-01", "2018-02-01", "2018-02-01", "2018-01-01", "2018-03-01"]),
+        "issue_year": 2018,
+        "application_type": ["Individual", "Individual", "Individual", "Joint App", "Individual"],
+        "sub_grade": ["A1", "A2", "A3", "A4", "A5"],
+        "earliest_cr_line": pd.Timestamp("2010-01-01"),
+        "loan_status": ["Fully Paid", "Fully Paid", "Unknown", "Fully Paid", "Fully Paid"],
+        "last_pymnt_d": "Mar-2019",
+        "total_rec_prncp": 100.0,
+        "total_rec_int": 10.0,
+        "installment": 10.0,
+    })
+    path = tmp_path / "interim.parquet"
+    interim.to_parquet(path, index=False)
+
+    cohort, excluded = uplift.load_early_2018(path, ["credit_hist_months"])
+
+    assert excluded == 1
+    assert cohort["sub_grade"].tolist() == ["A1", "A2"]
+    assert cohort["credit_hist_months"].tolist() == [96, 97]
+    assert cohort[TARGET].tolist() == [0, 0]
+
+
 def test_stack_uses_only_the_separate_mature_cohort(monkeypatch):
     date = pd.Timestamp("2017-01-01")
     months = pd.date_range("2015-02-01", "2017-03-01", freq="MS")
@@ -63,3 +87,4 @@ def test_stack_uses_only_the_separate_mature_cohort(monkeypatch):
     assert first["grade_coefficient"] == second["grade_coefficient"]
     assert first["lightgbm_logit_coefficient"] == second["lightgbm_logit_coefficient"]
     assert first["combined_gini"] == pytest.approx(-second["combined_gini"])
+    assert len(first["cutoff_tie_rows"]) == len(first["approval_rows"]) == 9

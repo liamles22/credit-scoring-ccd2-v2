@@ -1,8 +1,13 @@
 """Approval strategy economics (src/business.py)."""
+from itertools import combinations
+
 import numpy as np
 import pytest
 
-from src.business import AVG_BALANCE, EAD_SHARE, LGD, approved_mask, loan_profit, paired_difference, strategy_row
+from src.business import (
+    AVG_BALANCE, EAD_SHARE, LGD, approved_mask, cutoff_tie_summary, loan_profit,
+    paired_difference, strategy_row,
+)
 
 
 def test_approves_lowest_risk_loans():
@@ -11,6 +16,22 @@ def test_approves_lowest_risk_loans():
 
 def test_ties_keep_exact_share():
     assert approved_mask(np.ones(1000), 0.8).sum() == 800
+
+
+def test_cutoff_tie_summary_matches_all_possible_lotteries():
+    y = np.array([1, 1, 0, 1, 0, 1])
+    risk = np.array([0, 1, 1, 1, 1, 2])
+    rates = [(y[0] + y[list(tied)].sum()) / 3 for tied in combinations(range(1, 5), 2)]
+
+    summary = cutoff_tie_summary(y, risk, 0.5)
+
+    assert summary["approved_loans"] == 3
+    assert summary["cutoff_tied_loans"] == 4
+    assert summary["cutoff_slots"] == summary["cutoff_defaults"] == 2
+    assert summary["expected_default_rate"] == pytest.approx(np.mean(rates))
+    assert summary["min_default_rate"] == min(rates)
+    assert summary["max_default_rate"] == max(rates)
+    assert cutoff_tie_summary(y[::-1], risk[::-1], 0.5) == summary
 
 
 def test_loan_profit_values():

@@ -335,6 +335,10 @@ Run the [quarterly sub-grade uplift check](reports/validation_report.md#512-incr
 with `python -m scripts.grade_uplift_backtest` after notebook 02.
 The run also writes `grade_uplift_approvals_2017.csv` with default rates and paired
 95% intervals versus sub-grade at equal approval rates of 50%, 70%, and 90%.
+`grade_uplift_cutoff_ties_2017.csv` shows how ties at the approval cutoff affect those rates.
+With the interim snapshot from notebook 01 and the labelled samples from notebook 02,
+run `python -m scripts.grade_uplift_backtest --early-2018` to repeat the comparison on
+[January–February 2018 loans](reports/validation_report.md#januaryfebruary-2018-follow-up).
 
 The tests also run on GitHub Actions.
 

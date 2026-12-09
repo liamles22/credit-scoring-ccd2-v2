@@ -338,6 +338,9 @@ Parquet без соответствующих метаданных остаёт�
 sub-grade, LightGBM и их комбинацию по кварталам. Файл `grade_uplift_approvals_2017.csv`
 содержит доли дефолтов и парные 95%-ные интервалы разницы с sub-grade при одинаковой
 доле одобрений в 50%, 70% и 90%. [Методика и результаты](reports/validation_report.md#512-incremental-ranking-value-of-lightgbm)
+Файл `grade_uplift_cutoff_ties_2017.csv` показывает, как на результат влияют одинаковые оценки на пороге одобрения.
+С данными из ноутбуков 01 и 02 команда `python -m scripts.grade_uplift_backtest --early-2018`
+повторяет сравнение на [займах января–февраля 2018 года](reports/validation_report.md#januaryfebruary-2018-follow-up).
 
 Тесты также запускаются в GitHub Actions.
 

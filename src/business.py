@@ -14,16 +14,48 @@ EAD_SHARE = 0.80  # share of the loan still owed at default
 LGD = 0.85
 
 
-def approved_mask(risk, approval_rate: float, seed: int = 42) -> np.ndarray:
-    """Approve the lowest-risk share of loans; ties (such as one sub-grade) are broken at random."""
+def _approval_count(size: int, approval_rate: float) -> int:
     if not 0 <= approval_rate <= 1:
         raise ValueError("approval_rate must be between 0 and 1")
+    return int(round(size * approval_rate))
+
+
+def approved_mask(risk, approval_rate: float, seed: int = 42) -> np.ndarray:
+    """Approve the lowest-risk share of loans; ties (such as one sub-grade) are broken at random."""
     risk = np.asarray(risk, dtype=float)
-    k = int(round(len(risk) * approval_rate))
+    k = _approval_count(len(risk), approval_rate)
     order = np.lexsort((np.random.default_rng(seed).random(len(risk)), risk))
     mask = np.zeros(len(risk), dtype=bool)
     mask[order[:k]] = True
     return mask
+
+
+def cutoff_tie_summary(y, risk, approval_rate: float) -> dict:
+    """Describe the mean under uniform tie-breaking and the extrema over all possible choices."""
+    y = np.asarray(y)
+    risk = np.asarray(risk, dtype=float)
+    if risk.ndim != 1 or risk.shape != y.shape or not np.isfinite(risk).all() or not np.isin(y, [0, 1]).all():
+        raise ValueError("Cutoff analysis requires matching vectors of finite scores and binary outcomes")
+    approved = _approval_count(len(risk), approval_rate)
+    if approved == 0:
+        return {"approved_loans": 0, "cutoff_tied_loans": 0, "cutoff_slots": 0, "cutoff_defaults": 0,
+                "expected_default_rate": np.nan, "min_default_rate": np.nan, "max_default_rate": np.nan}
+
+    cutoff = np.partition(risk, approved - 1)[approved - 1]
+    below, tied = risk < cutoff, risk == cutoff
+    tied_count = int(tied.sum())
+    tied_defaults = int(y[tied].sum())
+    fixed_defaults = int(y[below].sum())
+    seats = approved - int(below.sum())
+    return {
+        "approved_loans": approved,
+        "cutoff_tied_loans": tied_count,
+        "cutoff_slots": seats,
+        "cutoff_defaults": tied_defaults,
+        "expected_default_rate": (fixed_defaults + seats * tied_defaults / tied_count) / approved,
+        "min_default_rate": (fixed_defaults + max(0, seats - (tied_count - tied_defaults))) / approved,
+        "max_default_rate": (fixed_defaults + min(seats, tied_defaults)) / approved,
+    }
 
 
 def loan_profit(y, loan_amnt, int_rate, lgd: float = LGD) -> np.ndarray:
