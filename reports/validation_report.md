@@ -500,6 +500,24 @@ negative even at the upper bound.
 
 [2017 cutoff sensitivity](tables/grade_uplift_cutoff_ties_2017.csv) · [Early 2018 cutoff sensitivity](tables/grade_uplift_cutoff_ties_early_2018.csv)
 
+#### Approval thresholds fixed before evaluation
+
+Each strategy sets its cutoff for 50%, 70%, and 90% approval using scores from the mature
+stack-fit cohort. The fraction of cutoff ties needed to reach the historical target becomes
+the approval probability for ties in the evaluation cohort. Both values are held fixed.
+Loans below the cutoff have weight one, ties have the fixed fractional weight, and loans
+above the cutoff have weight zero. Summing these weights gives the expected approval count
+over the tie lottery. The reported default rate divides expected defaults by expected
+approvals within the evaluation cohort. Approval shares may differ across strategies, so
+the equal-approval results remain the comparison at matched volume.
+
+Across the 2017 quarters, the combined score's 70% target produced expected approval shares
+between 70.16% and 76.17%. In early 2018, cutoffs targeting 70% on historical scores yielded 76.94% expected approval
+for sub-grade, 77.24% for LightGBM, and 78.34% for the combination. Expected default rates
+among approvals were 2.27%, 2.27%, and 2.09%, respectively.
+
+[2017 fixed thresholds](tables/grade_uplift_fixed_thresholds_2017.csv) · [Early 2018 fixed thresholds](tables/grade_uplift_fixed_thresholds_early_2018.csv)
+
 ## 6. Success criteria
 
 | Criterion | Result | Status |

@@ -88,3 +88,8 @@ def test_stack_uses_only_the_separate_mature_cohort(monkeypatch):
     assert first["lightgbm_logit_coefficient"] == second["lightgbm_logit_coefficient"]
     assert first["combined_gini"] == pytest.approx(-second["combined_gini"])
     assert len(first["cutoff_tie_rows"]) == len(first["approval_rows"]) == 9
+    first_thresholds = pd.DataFrame(first["fixed_threshold_rows"])
+    second_thresholds = pd.DataFrame(second["fixed_threshold_rows"])
+    keys = ["threshold", "tie_approval_probability", "expected_approval_rate"]
+    assert len(first_thresholds) == 9
+    pd.testing.assert_frame_equal(first_thresholds[keys], second_thresholds[keys])

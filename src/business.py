@@ -30,6 +30,33 @@ def approved_mask(risk, approval_rate: float, seed: int = 42) -> np.ndarray:
     return mask
 
 
+def fit_approval_threshold(risk, approval_rate: float) -> tuple[float, float]:
+    """Set a score cutoff and an approval probability for ties using historical scores."""
+    risk = np.asarray(risk, dtype=float)
+    if risk.ndim != 1 or not len(risk) or not np.isfinite(risk).all():
+        raise ValueError("An approval threshold requires nonempty, finite historical scores")
+    approved = _approval_count(len(risk), approval_rate)
+    if approval_rate == 0:
+        return -np.inf, 0.0
+    if approval_rate == 1:
+        return np.inf, 1.0
+
+    cutoff_index = max(0, approved - 1)
+    cutoff = np.partition(risk, cutoff_index)[cutoff_index]
+    tie_probability = (approved - np.count_nonzero(risk < cutoff)) / np.count_nonzero(risk == cutoff)
+    return float(cutoff), float(tie_probability)
+
+
+def threshold_approval_probabilities(risk, cutoff: float, tie_probability: float) -> np.ndarray:
+    """Apply a fixed rule independently to each applicant's score."""
+    risk = np.asarray(risk, dtype=float)
+    if risk.ndim != 1 or not np.isfinite(risk).all():
+        raise ValueError("Approval scores must be a one-dimensional vector of finite values")
+    if np.isnan(cutoff) or not 0 <= tie_probability <= 1:
+        raise ValueError("Invalid approval cutoff or tie probability")
+    return np.where(risk < cutoff, 1.0, np.where(risk == cutoff, tie_probability, 0.0))
+
+
 def cutoff_tie_summary(y, risk, approval_rate: float) -> dict:
     """Describe the mean under uniform tie-breaking and the extrema over all possible choices."""
     y = np.asarray(y)

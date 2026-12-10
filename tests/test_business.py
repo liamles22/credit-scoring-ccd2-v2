@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 
 from src.business import (
-    AVG_BALANCE, EAD_SHARE, LGD, approved_mask, cutoff_tie_summary, loan_profit,
-    paired_difference, strategy_row,
+    AVG_BALANCE, EAD_SHARE, LGD, approved_mask, cutoff_tie_summary, fit_approval_threshold,
+    loan_profit, paired_difference, strategy_row, threshold_approval_probabilities,
 )
 
 
@@ -32,6 +32,19 @@ def test_cutoff_tie_summary_matches_all_possible_lotteries():
     assert summary["min_default_rate"] == min(rates)
     assert summary["max_default_rate"] == max(rates)
     assert cutoff_tie_summary(y[::-1], risk[::-1], 0.5) == summary
+
+
+def test_frozen_threshold_uses_the_historical_tie_share_for_each_new_score():
+    historical = [1, 2, 2, 2, 3, 4]
+    cutoff, tie_probability = fit_approval_threshold(historical, 0.5)
+    assert cutoff == 2
+    assert tie_probability == pytest.approx(2 / 3)
+    assert threshold_approval_probabilities(historical, cutoff, tie_probability).mean() == pytest.approx(0.5)
+
+    future = [0, 2, 2, 2, 2, 2]
+    approvals = threshold_approval_probabilities(future, cutoff, tie_probability)
+    assert approvals.mean() == pytest.approx(13 / 18)
+    assert threshold_approval_probabilities([2], cutoff, tie_probability).item() == approvals[1]
 
 
 def test_loan_profit_values():

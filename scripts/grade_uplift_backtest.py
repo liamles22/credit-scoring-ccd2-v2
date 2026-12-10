@@ -9,7 +9,10 @@ import statsmodels.api as sm
 
 from scripts.as_of_backtest import backtest_parameters, binary_target, fit_lightgbm, predict_lightgbm
 from scripts.paired_maturity_backtest import N_BOOT, paired_intervals
-from src.business import approved_mask, cutoff_tie_summary, paired_default_rate_interval
+from src.business import (
+    approved_mask, cutoff_tie_summary, fit_approval_threshold, paired_default_rate_interval,
+    threshold_approval_probabilities,
+)
 from src.calibration import logit
 from src.data import INTERIM_PATH, TARGET, labelled_loans, load_interim, make_modelling_base
 from src.features_config import assert_no_leakage, model_features
@@ -81,6 +84,26 @@ def compare_cutoff_ties(y, grade, raw, combined) -> list[dict]:
     return rows
 
 
+def compare_fixed_thresholds(y, development_scores: dict, evaluation_scores: dict) -> list[dict]:
+    rows = []
+    for strategy, reference in development_scores.items():
+        for rate in APPROVAL_RATES:
+            threshold, tie_probability = fit_approval_threshold(reference, rate)
+            approval = threshold_approval_probabilities(evaluation_scores[strategy], threshold, tie_probability)
+            expected_approved = approval.sum()
+            expected_defaults = approval @ y
+            evaluation_rate = approval.mean()
+            rows.append({
+                "strategy": strategy, "target_approval_rate": rate,
+                "threshold": threshold, "tie_approval_probability": tie_probability,
+                "reference_loans": len(reference), "evaluation_loans": len(y),
+                "expected_approved_loans": expected_approved, "expected_approved_defaults": expected_defaults,
+                "expected_approval_rate": evaluation_rate, "approval_rate_minus_target": evaluation_rate - rate,
+                "approved_default_rate": expected_defaults / expected_approved if expected_approved else np.nan,
+            })
+    return rows
+
+
 def run_fold(data: pd.DataFrame, date: pd.Timestamp, features: list) -> dict:
     masks = as_of_masks(data, date)
     fitted = fit_lightgbm(data, masks, date, features)
@@ -92,7 +115,8 @@ def run_fold(data: pd.DataFrame, date: pd.Timestamp, features: list) -> dict:
     grade = grade_score(evaluation["sub_grade"])
     stack_pd = predict_lightgbm(fitted, stack, features)
     raw = predict_lightgbm(fitted, evaluation, features)
-    model = sm.Logit(stack_y, stack_design(stack_grade, stack_pd)).fit(disp=False)
+    development_design = stack_design(stack_grade, stack_pd)
+    model = sm.Logit(stack_y, development_design).fit(disp=False)
     if not model.mle_retvals["converged"]:
         raise RuntimeError(f"{date.date()} combination failed to converge")
 
@@ -100,6 +124,11 @@ def run_fold(data: pd.DataFrame, date: pd.Timestamp, features: list) -> dict:
     y = binary_target(evaluation, "evaluation", date).to_numpy()
     grade_gini, lightgbm_gini, combined_gini = (gini(y, score) for score in (grade, raw, combined))
     intervals = paired_intervals(y, combined, raw, grade)
+    thresholds = compare_fixed_thresholds(
+        y,
+        {"sub_grade": stack_grade, "lightgbm": stack_pd, "combined": development_design @ model.params},
+        {"sub_grade": grade, "lightgbm": raw, "combined": combined},
+    )
     return {
         "as_of_date": date.date(),
         "fit_loans": int(masks["fit"].sum()),
@@ -124,6 +153,7 @@ def run_fold(data: pd.DataFrame, date: pd.Timestamp, features: list) -> dict:
         "lightgbm_logit_coefficient": model.params[2],
         "approval_rows": compare_approvals(y, grade, raw, combined),
         "cutoff_tie_rows": compare_cutoff_ties(y, grade, raw, combined),
+        "fixed_threshold_rows": thresholds,
     }
 
 
@@ -163,11 +193,13 @@ def main():
                       grade_order=list(GRADE_ORDER), bootstrap_draws=N_BOOT)
     parameters.update(approval_rates=APPROVAL_RATES, approval_seed=SEED,
                       approval_bootstrap="paired within quarter, fixed approval masks",
-                      cutoff_tie_sensitivity="uniform lottery expectation and feasible outcome bounds")
+                      cutoff_tie_sensitivity="uniform lottery expectation and feasible outcome bounds",
+                      fixed_threshold_reference="stack-fit scores and proportional cutoff ties")
     inputs = {"samples": args.input}
     window = OOT
     ranking_name, approvals_name = OUTPUT_NAME, APPROVAL_OUTPUT_NAME
     cutoff_name = "grade_uplift_cutoff_ties_2017.csv"
+    threshold_name = "grade_uplift_fixed_thresholds_2017.csv"
     if args.early_2018:
         inputs["interim"] = args.interim
         window = EARLY_2018
@@ -175,6 +207,7 @@ def main():
         ranking_name = "grade_uplift_backtest_early_2018.csv"
         approvals_name = "grade_uplift_approvals_early_2018.csv"
         cutoff_name = "grade_uplift_cutoff_ties_early_2018.csv"
+        threshold_name = "grade_uplift_fixed_thresholds_early_2018.csv"
     with experiment_run("grade-uplift", inputs=inputs, parameters=parameters) as (run, manifest):
         samples = pd.read_parquet(args.input, columns=["issue_d", TARGET, "sub_grade", *features])
         manifest["input_target_version"] = samples.attrs.get("target_version")
@@ -186,11 +219,13 @@ def main():
         rows = []
         approval_rows = []
         cutoff_rows = []
+        threshold_rows = []
         for date in pd.date_range(*window, freq="QS"):
             print(f"Backtesting {date.date()}", flush=True)
             fold = run_fold(samples, date, features)
             approval_rows.extend({"as_of_date": date.date(), **row} for row in fold.pop("approval_rows"))
             cutoff_rows.extend({"as_of_date": date.date(), **row} for row in fold.pop("cutoff_tie_rows"))
+            threshold_rows.extend({"as_of_date": date.date(), **row} for row in fold.pop("fixed_threshold_rows"))
             rows.append(fold)
         summary = pd.DataFrame(rows).round(6)
         manifest["sample_sizes"] = sample_counts(summary, "as_of_date")
@@ -198,6 +233,7 @@ def main():
         summary.to_csv(output, index=False)
         pd.DataFrame(approval_rows).round(6).to_csv(run / approvals_name, index=False)
         pd.DataFrame(cutoff_rows).round(8).to_csv(run / cutoff_name, index=False)
+        pd.DataFrame(threshold_rows).round(8).to_csv(run / threshold_name, index=False)
         if args.output:
             export_new(output, args.output)
         print(summary.to_string(index=False))
