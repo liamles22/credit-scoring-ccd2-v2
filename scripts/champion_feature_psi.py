@@ -6,27 +6,12 @@ The 2016 bureau fields are compared with train loans issued from 2016.
 
 Run from the project root: python -m scripts.champion_feature_psi
 """
-import numpy as np
 import pandas as pd
 
 from src.data import PROJECT_ROOT
 from src.features_config import CATEGORICAL, NEW_IN_2016, model_features
-from src.metrics import psi
+from src.metrics import psi, reference_numeric_bins
 from src.split import PROCESSED_PATH
-
-
-def fallback_bins(values: pd.Series, center: float | None) -> pd.Series:
-    if center is None:
-        labels = pd.Series("observed", index=values.index)
-    elif center == 0:
-        labels = pd.Series(np.where(values.eq(0), "zero", "nonzero"), index=values.index)
-    else:
-        labels = pd.Series(
-            np.select([values.lt(center), values.gt(center)], ["below reference", "above reference"],
-                      default="reference value"),
-            index=values.index,
-        )
-    return labels.where(values.notna(), "missing")
 
 
 def bins(reference: pd.Series, new: pd.Series):
@@ -34,22 +19,7 @@ def bins(reference: pd.Series, new: pd.Series):
     if reference.name in CATEGORICAL:
         return reference.astype(object).fillna("missing"), new.astype(object).fillna("missing")
 
-    reference, new = (values.astype(float).where(np.isfinite) for values in (reference, new))
-    known = reference.dropna()
-    if known.empty:
-        return fallback_bins(reference, None), fallback_bins(new, None)
-
-    edges = np.unique(np.quantile(known, np.linspace(0, 1, 11)))
-    if len(edges) < 3:
-        center = float(known.median())
-        return fallback_bins(reference, center), fallback_bins(new, center)
-
-    edges[0], edges[-1] = -np.inf, np.inf
-
-    def cut(values):
-        return pd.cut(values, edges).astype(object).fillna("missing").map(str)
-
-    return cut(reference), cut(new)
+    return reference_numeric_bins(reference, new)
 
 
 def feature_psi(samples: pd.DataFrame) -> pd.DataFrame:

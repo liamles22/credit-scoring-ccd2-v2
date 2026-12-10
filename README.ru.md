@@ -36,6 +36,17 @@ python -m scripts.score_csv --input demo_output/holdout_loans.csv \
 и колонки и добавляет `pd`. Укажи новый путь для выходного файла. GitHub Actions сверяет
 эти прогнозы с результатами Quickstart.
 
+Чтобы сравнить распределения PD в двух CSV от одной модели, запусти расчёт PSI.
+В примере сравниваются прогнозы для одних и тех же займов Quickstart, поэтому PSI равен нулю.
+
+```bash
+python -m scripts.monitor_pd --reference demo_output/predictions.csv \
+  --current demo_output/scored_loans.csv --output demo_output/pd_drift.csv
+```
+
+В отчёте есть число займов, доля и вклад в PSI для каждой группы риска. Границы групп
+берутся из эталонной выборки, а пропуски учитываются отдельно. Метки дефолта для расчёта не нужны.
+
 ## Ключевые результаты
 
 Год out-of-time — 2017, 296 484 займа, не использованных в разработке:

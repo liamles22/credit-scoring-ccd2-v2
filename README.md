@@ -40,6 +40,17 @@ follow the model's missing-value routing. The output preserves input rows and co
 and appends `pd`. Use a new output path. GitHub Actions compares these predictions with
 the Quickstart predictions.
 
+Compare two scored CSVs from the same model using the reference-based population stability index (PSI).
+This example compares the two copies of the Quickstart holdout, so the PSI is zero.
+
+```bash
+python -m scripts.monitor_pd --reference demo_output/predictions.csv \
+  --current demo_output/scored_loans.csv --output demo_output/pd_drift.csv
+```
+
+The report shows counts, shares and PSI contributions by reference-based risk bin, with
+a separate row for missing scores. Loan outcomes are optional and ignored by this check.
+
 ## Key results
 
 Out-of-time year 2017, 296,484 loans never used in development:

@@ -15,17 +15,57 @@ def ks(y, score) -> float:
     return float(np.max(tpr - fpr))
 
 
-def psi(expected, actual, eps: float = 1e-4) -> float:
-    """Population stability index between two distributions over the same categories.
+def psi_table(expected, actual, eps: float = 1e-4) -> pd.DataFrame:
+    """Count observations and compute population stability index contributions by bin."""
+    reference, current = pd.Series(expected), pd.Series(actual)
+    ref_count, cur_count = reference.value_counts().align(current.value_counts(), fill_value=0)
+    ref_share, cur_share = ref_count / reference.count(), cur_count / current.count()
+    e = ref_share.fillna(0).clip(lower=eps)
+    a = cur_share.fillna(0).clip(lower=eps)
+    return pd.DataFrame({
+        "reference_count": ref_count, "current_count": cur_count,
+        "reference_share": ref_share.fillna(0), "current_share": cur_share.fillna(0),
+        "psi_contribution": (a - e) * np.log(a / e),
+    })
 
-    `expected` and `actual` are pd.Series of labels (bins); shares are aligned on the union
-    of labels, and empty shares are floored at `eps`.
-    """
-    e = pd.Series(expected).value_counts(normalize=True)
-    a = pd.Series(actual).value_counts(normalize=True)
-    e, a = e.align(a, fill_value=0)
-    e, a = e.clip(lower=eps), a.clip(lower=eps)
-    return float(((a - e) * np.log(a / e)).sum())
+
+def psi(expected, actual, eps: float = 1e-4) -> float:
+    """Population stability index for bin labels, with low shares floored at `eps`."""
+    return float(psi_table(expected, actual, eps)["psi_contribution"].sum())
+
+
+def _fallback_numeric_bins(values: pd.Series, center: float | None) -> pd.Series:
+    if center is None:
+        labels = pd.Series("observed", index=values.index)
+    elif center == 0:
+        labels = pd.Series(np.where(values.eq(0), "zero", "nonzero"), index=values.index)
+    else:
+        labels = pd.Series(
+            np.select([values.lt(center), values.gt(center)], ["below reference", "above reference"],
+                      default="reference value"),
+            index=values.index,
+        )
+    return labels.where(values.notna(), "missing")
+
+
+def reference_numeric_bins(reference: pd.Series, current: pd.Series) -> tuple[pd.Series, pd.Series]:
+    """Apply bins derived from reference deciles, with separate missing and sparse-value bins."""
+    reference, current = (values.astype(float).where(np.isfinite) for values in (reference, current))
+    known = reference.dropna()
+    if known.empty:
+        return _fallback_numeric_bins(reference, None), _fallback_numeric_bins(current, None)
+
+    edges = np.unique(np.quantile(known, np.linspace(0, 1, 11)))
+    if len(edges) < 3:
+        center = float(known.median())
+        return _fallback_numeric_bins(reference, center), _fallback_numeric_bins(current, center)
+
+    edges[0], edges[-1] = -np.inf, np.inf
+
+    def cut(values):
+        return pd.cut(values, edges).astype(object).fillna("missing").map(str)
+
+    return cut(reference), cut(current)
 
 
 def calibration_table(y, pd_, n_bins: int = 10, *, bucket_score=None) -> pd.DataFrame:
