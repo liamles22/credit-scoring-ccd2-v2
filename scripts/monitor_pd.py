@@ -16,7 +16,12 @@ def load_pd(path: Path) -> pd.Series:
     if frame.empty:
         raise ValueError(f"{path}: no scored rows")
 
-    values = frame["pd"].str.strip().replace("", pd.NA)
+    return parse_pd(frame["pd"], path)
+
+
+def parse_pd(values: pd.Series, path: Path) -> pd.Series:
+    """Parse probabilities while distinguishing blank fields from invalid values."""
+    values = values.str.strip().replace("", pd.NA)
     probabilities = pd.to_numeric(values, errors="coerce").astype(float)
     invalid = values.notna() & ~probabilities.between(0, 1)
     if invalid.any():

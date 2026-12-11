@@ -51,6 +51,18 @@ python -m scripts.monitor_pd --reference demo_output/predictions.csv \
 The report shows counts, shares and PSI contributions by reference-based risk bin, with
 a separate row for missing scores. Loan outcomes are optional and ignored by this check.
 
+For outcome monitoring, supply a scored snapshot with `issue_d` (YYYY-MM-DD), `pd`,
+and `default_12m` (0, 1, or blank). Use the outcomes available on the reporting date.
+
+```bash
+python -m scripts.monitor_pd_outcomes --input scored_outcomes.csv \
+  --as-of 2025-04-01 --output demo_output/pd_outcomes.csv
+```
+
+The report gives label coverage, Gini, Brier score, and observed-to-predicted defaults
+by issue month and overall. Metrics use rows with a score and an outcome after the 12-month
+performance window plus the three-month buffer. Missing labels and scores are counted separately.
+
 ## Key results
 
 Out-of-time year 2017, 296,484 loans never used in development:
