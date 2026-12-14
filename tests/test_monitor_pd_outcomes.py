@@ -50,3 +50,72 @@ def test_invalid_snapshot_does_not_create_output(tmp_path, line, message):
         run(input_path, pd.Timestamp("2025-04-01"), output)
 
     assert not output.exists()
+
+
+def test_separate_outcomes_join_on_text_ids_and_keep_unmatched_loans(tmp_path):
+    scored, outcomes, output = (tmp_path / name for name in ("scored.csv", "labels.csv", "report.csv"))
+    scored.write_text("id,issue_d,pd\n0001,2024-01-01,0.8\n1,2024-01-01,0.1\n"
+                      "003,2024-01-01,0.3\n004,2024-01-01,0.4\n")
+    outcomes.write_text("id,default_12m\n1,0\n004,\n0001,1\n999,1\n")
+
+    total = run(scored, pd.Timestamp("2025-04-01"), output, outcomes_path=outcomes, id_column="id")
+
+    assert total["mature_loans"] == 4
+    assert total["unmatched_mature_loans"] == 1
+    assert total["unlabelled_mature_loans"] == 2
+    assert total["evaluated_loans"] == 2
+    assert total["gini"] == 1
+    assert total["brier"] == pytest.approx(0.025)
+
+
+@pytest.mark.parametrize("duplicate_file", ["scored", "outcomes"])
+def test_separate_outcomes_reject_duplicate_ids(tmp_path, duplicate_file):
+    scored, outcomes, output = (tmp_path / name for name in ("scored.csv", "labels.csv", "report.csv"))
+    scored.write_text("loan_id,issue_d,pd\nA,2024-01-01,0.8\n" +
+                      ("A,2024-01-01,0.2\n" if duplicate_file == "scored" else ""))
+    outcomes.write_text("loan_id,default_12m\nA,1\n" + ("A,0\n" if duplicate_file == "outcomes" else ""))
+
+    with pytest.raises(ValueError, match="must be nonempty and unique"):
+        run(scored, pd.Timestamp("2025-04-01"), output, outcomes_path=outcomes)
+
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("separate", [False, True])
+def test_backdated_report_only_uses_labels_available_by_cutoff(tmp_path, separate):
+    scored = tmp_path / "scores.csv"
+    outcomes = tmp_path / "labels.csv" if separate else None
+    data = pd.DataFrame({"loan_id": ["A", "B", "C", "D", "E"], "issue_d": "2024-01-01",
+                         "pd": [0.1, 0.8, 0.8, 0.7, 0.5], "default_12m": [0, 1, 1, 0, None],
+                         "available_on": ["2025-03-31", "2025-04-01", "2025-04-02", "", ""]})
+    if separate:
+        data[["loan_id", "issue_d", "pd"]].to_csv(scored, index=False)
+        data.loc[data["loan_id"].ne("E"), ["loan_id", "default_12m", "available_on"]].to_csv(outcomes, index=False)
+    else:
+        data.to_csv(scored, index=False)
+
+    first = run(scored, pd.Timestamp("2025-04-01"), tmp_path / "first.csv", outcomes_path=outcomes,
+                outcome_date_column="available_on")
+    next_day = run(scored, pd.Timestamp("2025-04-02"), tmp_path / "next.csv", outcomes_path=outcomes,
+                   outcome_date_column="available_on")
+
+    assert first["mature_loans"] == 5
+    assert first["evaluated_loans"] == 2
+    assert first["defaults"] == 1
+    assert first["withheld_mature_labels"] == 2
+    assert first["unlabelled_mature_loans"] == 3
+    assert next_day["evaluated_loans"] == 3
+    assert next_day["defaults"] == 2
+    assert next_day["withheld_mature_labels"] == 1
+    if separate:
+        assert first["unmatched_mature_loans"] == 1
+
+
+def test_invalid_availability_date_leaves_no_report(tmp_path):
+    scored, output = tmp_path / "scores.csv", tmp_path / "report.csv"
+    scored.write_text("issue_d,pd,default_12m,available_on\n2024-01-01,0.8,1,2025-02-30\n")
+
+    with pytest.raises(ValueError, match="available_on must be a date or blank"):
+        run(scored, pd.Timestamp("2025-04-01"), output, outcome_date_column="available_on")
+
+    assert not output.exists()

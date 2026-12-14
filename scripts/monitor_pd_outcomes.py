@@ -1,6 +1,7 @@
 """Evaluate 12-month PDs on mature loans in an as-of outcome snapshot."""
 
 import argparse
+import csv
 from datetime import date
 from pathlib import Path
 
@@ -17,11 +18,58 @@ OUTCOME = "default_12m"
 REQUIRED = ("issue_d", "pd", OUTCOME)
 
 
-def load_snapshot(path: Path, as_of: pd.Timestamp) -> pd.DataFrame:
-    frame = pd.read_csv(path, usecols=lambda name: name in REQUIRED, dtype=str, keep_default_na=False)
-    missing = [name for name in REQUIRED if name not in frame]
-    if missing:
-        raise ValueError(f"{path}: missing columns: {', '.join(missing)}")
+def read_columns(path: Path, columns: tuple[str, ...]) -> pd.DataFrame:
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        header = next(csv.reader(source), [])
+        missing = [name for name in columns if name not in header]
+        if missing:
+            raise ValueError(f"{path}: missing columns: {', '.join(missing)}")
+        if any(header.count(name) > 1 for name in columns):
+            raise ValueError(f"{path}: duplicate required column")
+        source.seek(0)
+        return pd.read_csv(source, usecols=list(columns), dtype=str, keep_default_na=False)
+
+
+def parse_outcomes(frame: pd.DataFrame, path: Path, as_of: pd.Timestamp,
+                   outcome_date_column: str | None) -> pd.DataFrame:
+    labels = frame[OUTCOME].str.strip().replace("", pd.NA)
+    outcome = pd.to_numeric(labels, errors="coerce").astype(float)
+    invalid = labels.notna() & ~outcome.isin([0, 1])
+    if invalid.any():
+        row = int(invalid.idxmax()) + 1
+        raise ValueError(f"{path}: {OUTCOME} must be 0, 1, or blank (data row {row})")
+    result = pd.DataFrame({OUTCOME: outcome})
+    if outcome_date_column is not None:
+        dates = frame[outcome_date_column].str.strip().replace("", pd.NA)
+        available = pd.to_datetime(dates, format="%Y-%m-%d", errors="coerce")
+        invalid = dates.notna() & available.isna()
+        if invalid.any():
+            row = int(invalid.idxmax()) + 1
+            raise ValueError(f"{path}: {outcome_date_column} must be a date or blank (data row {row})")
+        withheld = outcome.notna() & (available.isna() | available.gt(as_of))
+        result[OUTCOME] = outcome.mask(withheld)
+        result["label_unavailable"] = withheld
+    return result
+
+
+def validated_ids(frame: pd.DataFrame, column: str, path: Path) -> pd.Series:
+    values = frame[column].str.strip()
+    invalid = values.eq("") | values.duplicated()
+    if invalid.any():
+        row = int(invalid.idxmax()) + 1
+        raise ValueError(f"{path}: {column!r} must be nonempty and unique (data row {row})")
+    return values
+
+
+def load_snapshot(path: Path, as_of: pd.Timestamp, *, outcomes_path: Path | None = None,
+                  id_column: str = "loan_id", outcome_date_column: str | None = None) -> pd.DataFrame:
+    if outcomes_path is not None and id_column in REQUIRED:
+        raise ValueError("ID column must differ from issue_d, pd and default_12m")
+    if outcome_date_column is not None and outcome_date_column in (*REQUIRED, id_column):
+        raise ValueError("Outcome date column must differ from the score, label and ID columns")
+    date_columns = () if outcome_date_column is None else (outcome_date_column,)
+    columns = (*REQUIRED, *date_columns) if outcomes_path is None else ("issue_d", "pd", id_column)
+    frame = read_columns(path, columns)
     if frame.empty:
         raise ValueError(f"{path}: no loan rows")
 
@@ -30,14 +78,17 @@ def load_snapshot(path: Path, as_of: pd.Timestamp) -> pd.DataFrame:
     if invalid.any():
         row = int(invalid.idxmax()) + 1
         raise ValueError(f"{path}: issue_d must be a date on or before {as_of.date()} (data row {row})")
-    labels = frame[OUTCOME].str.strip().replace("", pd.NA)
-    outcome = pd.to_numeric(labels, errors="coerce").astype(float)
-    invalid = labels.notna() & ~outcome.isin([0, 1])
-    if invalid.any():
-        row = int(invalid.idxmax()) + 1
-        raise ValueError(f"{path}: {OUTCOME} must be 0, 1, or blank (data row {row})")
+    frame = frame.assign(issue_d=issued, pd=parse_pd(frame["pd"], path))
+    scored = frame[["issue_d", "pd"]]
+    if outcomes_path is None:
+        return scored.assign(**parse_outcomes(frame, path, as_of, outcome_date_column))
 
-    return frame.assign(issue_d=issued, pd=parse_pd(frame["pd"], path), **{OUTCOME: outcome})
+    outcomes = read_columns(outcomes_path, (id_column, OUTCOME, *date_columns))
+    keys = validated_ids(frame, id_column, path)
+    outcome_ids = validated_ids(outcomes, id_column, outcomes_path)
+    parsed = parse_outcomes(outcomes, outcomes_path, as_of, outcome_date_column).set_axis(outcome_ids)
+    aligned = parsed.reindex(keys).set_axis(frame.index)
+    return scored.assign(**aligned, outcome_id_matched=keys.isin(outcome_ids))
 
 
 def cohort_metrics(frame: pd.DataFrame) -> dict:
@@ -47,7 +98,7 @@ def cohort_metrics(frame: pd.DataFrame) -> dict:
     evaluated = mature.loc[labelled & scored]
     y, probabilities = evaluated[OUTCOME], evaluated["pd"]
     observed, mean_pd = y.mean(), probabilities.mean()
-    return {
+    metrics = {
         "loans": len(frame),
         "mature_loans": len(mature),
         "immature_loans": len(frame) - len(mature),
@@ -62,11 +113,18 @@ def cohort_metrics(frame: pd.DataFrame) -> dict:
         "brier": brier_score_loss(y, probabilities) if len(evaluated) else np.nan,
         "gini": gini(y, probabilities) if y.nunique() == 2 else np.nan,
     }
+    if "outcome_id_matched" in frame:
+        metrics["unmatched_mature_loans"] = int((~mature["outcome_id_matched"]).sum())
+    if "label_unavailable" in frame:
+        metrics["withheld_mature_labels"] = int(mature["label_unavailable"].eq(True).sum())
+    return metrics
 
 
-def run(input_path: Path, as_of: pd.Timestamp, output_path: Path) -> dict:
+def run(input_path: Path, as_of: pd.Timestamp, output_path: Path, *, outcomes_path: Path | None = None,
+        id_column: str = "loan_id", outcome_date_column: str | None = None) -> dict:
     check_new_outputs(output_path)
-    frame = load_snapshot(input_path, as_of)
+    frame = load_snapshot(input_path, as_of, outcomes_path=outcomes_path, id_column=id_column,
+                          outcome_date_column=outcome_date_column)
     frame["mature"] = observed_long_enough(frame, as_of)
     groups = frame.groupby(frame["issue_d"].dt.strftime("%Y-%m"))
     rows = [{"cohort": month, **cohort_metrics(group)} for month, group in groups]
@@ -82,12 +140,17 @@ def run(input_path: Path, as_of: pd.Timestamp, output_path: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, required=True, help="CSV with issue_d, pd and default_12m")
+    parser.add_argument("--input", type=Path, required=True, help="Scored CSV with issue_d and pd")
+    parser.add_argument("--outcomes", type=Path, help="Separate outcome CSV with the ID column and default_12m")
+    parser.add_argument("--id-column", default="loan_id", help="Shared ID column for separate CSVs (default: loan_id)")
+    parser.add_argument("--outcome-date-column", help="Date when each outcome became available (YYYY-MM-DD)")
     parser.add_argument("--as-of", type=date.fromisoformat, required=True, help="Snapshot date (YYYY-MM-DD)")
     parser.add_argument("--output", type=Path, required=True, help="New CSV path for monthly and total metrics")
     args = parser.parse_args()
     try:
-        total = run(args.input, pd.Timestamp(args.as_of), args.output)
+        total = run(args.input, pd.Timestamp(args.as_of), args.output,
+                    outcomes_path=args.outcomes, id_column=args.id_column,
+                    outcome_date_column=args.outcome_date_column)
     except (OSError, ValueError) as error:
         parser.exit(1, f"Outcome monitoring failed: {error}\n")
     print(f"Evaluated {total['evaluated_loans']:,} of {total['mature_loans']:,} mature loans "

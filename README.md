@@ -63,6 +63,17 @@ The report gives label coverage, Gini, Brier score, and observed-to-predicted de
 by issue month and overall. Metrics use rows with a score and an outcome after the 12-month
 performance window plus the three-month buffer. Missing labels and scores are counted separately.
 
+Use `--outcomes observed_defaults.csv` when scores and outcomes arrive in separate files.
+Use `issue_d` and `pd` in the scored CSV, and `default_12m` in the outcome CSV. Both files
+need unique, nonempty `loan_id` values. Use `--id-column` for a different shared key.
+Scored loans with no matching ID are retained and counted in `unmatched_mature_loans` when mature.
+
+For historical reporting from a newer export, use `--outcome-date-column available_on`
+with the date each label became available (YYYY-MM-DD). Provide it in the CSV containing
+the outcome. Labels dated after `--as-of` or with a blank availability date are excluded
+from metrics and counted in `withheld_mature_labels` for mature loans. Without the option,
+the input labels are assumed to be available on the reporting date.
+
 ## Key results
 
 Out-of-time year 2017, 296,484 loans never used in development:
