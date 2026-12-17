@@ -119,3 +119,64 @@ def test_invalid_availability_date_leaves_no_report(tmp_path):
         run(scored, pd.Timestamp("2025-04-01"), output, outcome_date_column="available_on")
 
     assert not output.exists()
+
+
+def test_risk_report_shows_offsetting_errors_and_keeps_equal_scores_together(tmp_path):
+    scored, output = tmp_path / "scores.csv", tmp_path / "by-risk.csv"
+    scored.write_text(
+        "issue_d,pd,default_12m,available_on\n"
+        "2024-01-01,0.2,1,2025-03-31\n2024-01-01,0.2,1,2025-03-31\n"
+        "2024-01-01,0.8,0,2025-03-31\n2024-01-01,0.8,0,2025-04-01\n"
+        "2024-01-01,0.2,0,2025-04-02\n2024-02-01,0.9,1,2025-03-31\n"
+    )
+
+    total = run(scored, pd.Timestamp("2025-04-01"), output, outcome_date_column="available_on", by_risk=True)
+
+    assert total["observed_over_predicted"] == pytest.approx(1.0)
+    report = pd.read_csv(output)
+    assert report["cohort"].tolist() == ["2024-01", "2024-01", "total", "total"]
+    groups = report.loc[report["cohort"].eq("total")]
+    assert groups["loans"].tolist() == [2, 2]
+    assert groups["defaults"].tolist() == [2, 0]
+    assert groups["observed_minus_predicted"].tolist() == pytest.approx([0.8, -0.8])
+
+
+def test_risk_report_without_evaluable_loans_writes_only_headers(tmp_path):
+    scored, output = tmp_path / "scores.csv", tmp_path / "by-risk.csv"
+    scored.write_text("issue_d,pd,default_12m\n2024-02-01,0.8,1\n")
+
+    run(scored, pd.Timestamp("2025-04-01"), output, by_risk=True)
+
+    report = pd.read_csv(output)
+    assert report.empty
+    assert "risk_group" in report.columns
+
+
+def test_fixed_risk_bands_keep_boundaries_and_empty_groups_across_months(tmp_path):
+    scored, output = tmp_path / "scores.csv", tmp_path / "bands.csv"
+    scored.write_text("issue_d,pd,default_12m\n2024-01-01,0,0\n2024-01-01,0.05,1\n"
+                      "2024-02-01,0.051,1\n2024-02-01,1,1\n2024-03-01,0.5,1\n")
+
+    total = run(scored, pd.Timestamp("2025-05-01"), output, risk_bands=[0.05, 0.15])
+
+    assert total["evaluated_loans"] == 4
+    report = pd.read_csv(output)
+    for _, group in report.groupby("cohort"):
+        assert group["pd_lower"].tolist() == [0, 0.05, 0.15]
+        assert group["pd_upper"].tolist() == [0.05, 0.15, 1]
+        assert group.loc[group["loans"].eq(0), "mean_pd"].isna().all()
+    assert report.loc[report["cohort"].eq("2024-01"), "loans"].tolist() == [2, 0, 0]
+    assert report.loc[report["cohort"].eq("2024-02"), "loans"].tolist() == [0, 1, 1]
+    assert report.loc[report["cohort"].eq("2024-03"), "loans"].tolist() == [0, 0, 0]
+    assert report.loc[report["cohort"].eq("total"), "loans"].tolist() == [2, 1, 1]
+
+
+@pytest.mark.parametrize("cutoffs", [[0.2, 0.1], [0.05, 0.05], [0], [1], [float("nan")]])
+def test_invalid_risk_bands_leave_no_report(tmp_path, cutoffs):
+    scored, output = tmp_path / "scores.csv", tmp_path / "bands.csv"
+    scored.write_text("issue_d,pd,default_12m\n2024-01-01,0.05,1\n")
+
+    with pytest.raises(ValueError, match="strictly increasing cutoffs"):
+        run(scored, pd.Timestamp("2025-05-01"), output, risk_bands=cutoffs)
+
+    assert not output.exists()

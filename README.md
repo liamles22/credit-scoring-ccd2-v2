@@ -74,6 +74,14 @@ the outcome. Labels dated after `--as-of` or with a blank availability date are 
 from metrics and counted in `withheld_mature_labels` for mature loans. Without the option,
 the input labels are assumed to be available on the reporting date.
 
+Add `--by-risk` and use a separate output path for the calibration report. It gives the
+observed default rate, mean PD and their difference in up to ten risk groups, formed
+within each issue month and again for the full evaluation cohort. Equal PDs stay together.
+
+Use `--risk-bands 0.05 0.15` to compare calibration over the same PD ranges across months.
+This example uses `[0, 0.05]`, `(0.05, 0.15]`, and `(0.15, 1]`. The report includes the lower
+and upper bounds and retains empty bands with zero loan counts and blank rates.
+
 ## Key results
 
 Out-of-time year 2017, 296,484 loans never used in development:

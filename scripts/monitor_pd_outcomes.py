@@ -3,6 +3,7 @@
 import argparse
 import csv
 from datetime import date
+from itertools import chain
 from pathlib import Path
 
 import numpy as np
@@ -11,11 +12,13 @@ from sklearn.metrics import brier_score_loss
 
 from scripts.monitor_pd import parse_pd
 from src.data import BUFFER_MONTHS, HORIZON_MONTHS, observed_long_enough
-from src.metrics import gini
+from src.metrics import calibration_table, gini
 from src.run_artifacts import check_new_outputs
 
 OUTCOME = "default_12m"
 REQUIRED = ("issue_d", "pd", OUTCOME)
+RISK_COLUMNS = ("cohort", "risk_group", "loans", "defaults", "mean_pd", "observed_default_rate",
+                "observed_minus_predicted")
 
 
 def read_columns(path: Path, columns: tuple[str, ...]) -> pd.DataFrame:
@@ -91,11 +94,15 @@ def load_snapshot(path: Path, as_of: pd.Timestamp, *, outcomes_path: Path | None
     return scored.assign(**aligned, outcome_id_matched=keys.isin(outcome_ids))
 
 
+def evaluation_rows(mature: pd.DataFrame) -> pd.DataFrame:
+    return mature.dropna(subset=[OUTCOME, "pd"])
+
+
 def cohort_metrics(frame: pd.DataFrame) -> dict:
     mature = frame.loc[frame["mature"]]
     labelled = mature[OUTCOME].notna()
     scored = mature["pd"].notna()
-    evaluated = mature.loc[labelled & scored]
+    evaluated = evaluation_rows(mature)
     y, probabilities = evaluated[OUTCOME], evaluated["pd"]
     observed, mean_pd = y.mean(), probabilities.mean()
     metrics = {
@@ -120,18 +127,60 @@ def cohort_metrics(frame: pd.DataFrame) -> dict:
     return metrics
 
 
+def fixed_band_calibration(cohort: pd.DataFrame, edges: np.ndarray) -> pd.DataFrame:
+    risk_group = pd.cut(cohort["pd"], edges, labels=range(1, len(edges)), include_lowest=True)
+    table = cohort.groupby(risk_group.rename("risk_group"), observed=False).agg(
+        loans=(OUTCOME, "size"), defaults=(OUTCOME, "sum"),
+        mean_pd=("pd", "mean"), observed_default_rate=(OUTCOME, "mean"),
+    ).reset_index()
+    return table.assign(pd_lower=edges[:-1], pd_upper=edges[1:], defaults=table["defaults"].astype(int))
+
+
+def risk_calibration_report(frame: pd.DataFrame, risk_bands: list[float] | None = None) -> pd.DataFrame:
+    eligible = frame["mature"] & frame[OUTCOME].notna() & frame["pd"].notna()
+    evaluated = frame.loc[eligible]
+    if evaluated.empty and risk_bands is None:
+        return pd.DataFrame(columns=RISK_COLUMNS)
+
+    if risk_bands is None:
+        columns = RISK_COLUMNS
+        monthly = evaluated.groupby(evaluated["issue_d"].dt.strftime("%Y-%m"))
+    else:
+        edges = np.array([0, *risk_bands, 1], dtype=float)
+        if len(edges) < 3 or not np.isfinite(edges).all() or not np.all(np.diff(edges) > 0):
+            raise ValueError("Risk bands require strictly increasing cutoffs between 0 and 1")
+        columns = (*RISK_COLUMNS[:2], "pd_lower", "pd_upper", *RISK_COLUMNS[2:])
+        monthly = ((month, cohort.loc[eligible.reindex(cohort.index)]) for month, cohort in
+                   frame.groupby(frame["issue_d"].dt.strftime("%Y-%m")))
+
+    rows = []
+    for month, cohort in chain(monthly, [("total", evaluated)]):
+        if risk_bands is None:
+            table = calibration_table(cohort[OUTCOME].astype(int), cohort["pd"]).reset_index()
+            table = table.rename(columns={"bucket": "risk_group", "default_rate": "observed_default_rate"})
+        else:
+            table = fixed_band_calibration(cohort, edges)
+        table["cohort"] = month
+        table["observed_minus_predicted"] = table["observed_default_rate"] - table["mean_pd"]
+        rows.append(table[list(columns)])
+    return pd.concat(rows, ignore_index=True)
+
+
 def run(input_path: Path, as_of: pd.Timestamp, output_path: Path, *, outcomes_path: Path | None = None,
-        id_column: str = "loan_id", outcome_date_column: str | None = None) -> dict:
+        id_column: str = "loan_id", outcome_date_column: str | None = None, by_risk: bool = False,
+        risk_bands: list[float] | None = None) -> dict:
     check_new_outputs(output_path)
     frame = load_snapshot(input_path, as_of, outcomes_path=outcomes_path, id_column=id_column,
                           outcome_date_column=outcome_date_column)
     frame["mature"] = observed_long_enough(frame, as_of)
-    groups = frame.groupby(frame["issue_d"].dt.strftime("%Y-%m"))
-    rows = [{"cohort": month, **cohort_metrics(group)} for month, group in groups]
     total = cohort_metrics(frame)
-    rows.append({"cohort": "total", **total})
-
-    report = pd.DataFrame(rows)
+    if by_risk or risk_bands is not None:
+        report = risk_calibration_report(frame, risk_bands)
+    else:
+        groups = frame.groupby(frame["issue_d"].dt.strftime("%Y-%m"))
+        rows = [{"cohort": month, **cohort_metrics(group)} for month, group in groups]
+        rows.append({"cohort": "total", **total})
+        report = pd.DataFrame(rows)
     report.insert(0, "as_of_date", as_of.date())
     output_path.parent.mkdir(parents=True, exist_ok=True)
     report.to_csv(output_path, index=False, mode="x")
@@ -145,12 +194,14 @@ def main() -> None:
     parser.add_argument("--id-column", default="loan_id", help="Shared ID column for separate CSVs (default: loan_id)")
     parser.add_argument("--outcome-date-column", help="Date when each outcome became available (YYYY-MM-DD)")
     parser.add_argument("--as-of", type=date.fromisoformat, required=True, help="Snapshot date (YYYY-MM-DD)")
-    parser.add_argument("--output", type=Path, required=True, help="New CSV path for monthly and total metrics")
+    parser.add_argument("--by-risk", action="store_true", help="Report calibration by risk group")
+    parser.add_argument("--risk-bands", nargs="+", type=float, metavar="PD", help="Use fixed PD cutoffs between 0 and 1")
+    parser.add_argument("--output", type=Path, required=True, help="New path for the report CSV")
     args = parser.parse_args()
     try:
         total = run(args.input, pd.Timestamp(args.as_of), args.output,
                     outcomes_path=args.outcomes, id_column=args.id_column,
-                    outcome_date_column=args.outcome_date_column)
+                    outcome_date_column=args.outcome_date_column, by_risk=args.by_risk, risk_bands=args.risk_bands)
     except (OSError, ValueError) as error:
         parser.exit(1, f"Outcome monitoring failed: {error}\n")
     print(f"Evaluated {total['evaluated_loans']:,} of {total['mature_loans']:,} mature loans "
